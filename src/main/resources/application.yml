@@ -10,10 +10,9 @@ server:
       force: true
 
 spring:
-
   application:
     name: ERP-project-backend
-  
+
   jackson:
     deserialization:
       fail-on-unknown-properties: false
@@ -27,7 +26,6 @@ spring:
       enabled: true
       force: true
 
-
   # ??? ??
   messages:
     encoding: UTF-8
@@ -39,17 +37,18 @@ spring:
     username: ${DB_USER}
     password: ${DB_PASSWORD}
 
-
     #JWT 임시 셋팅
   jwt:
     refresh:
       cookie:
         name: refresh
-      expired: 86400000
-            # expired: 15000  # 정은 테스트용 15초 
+      expired:
+        86400000
+        # expired: 15000  # 정은 테스트용 15초
     access:
-      expired: 36400000
-            # expired: 10000 # 정은 테스트용 10초 
+      expired:
+        36400000
+        # expired: 10000 # 정은 테스트용 10초
     secret:
       code: ${JWT_SECRET}
 
@@ -99,8 +98,6 @@ spring:
           connectiontimeout: 10000
           writetimeout: 10000
 
-
-
   # OAUTH ?? ???
 #  security:
 #    oauth2:
@@ -124,7 +121,7 @@ spring:
 # 카카오 API 설정
 kakao:
   api:
-    key: 851df602ffd257f560df3bd8ce96f19f
+    key: ${KAKAORESTAPIKEY}
 
 #              - profile_nickname
 #              - profile_image
@@ -169,20 +166,19 @@ kakao:
 #              authorization-uri: https://appleid.apple.com/auth/authorize?scope=name%20email&response_mode=form_post
 #              token-uri: https://appleid.apple.com/auth/token
 
-# AWS S3:
-#   cloud:
-#     aws:
-#       credentials:
-#           accessKey:
-#           secretKey:
-
-#     s3:
-#       bucket: ict-erp-project
-#       region:
-#         static: ap-northeast-2
-#       stack:
-#         auto: false
-
+# AWS S3
+#cloud:
+#  aws:
+#    credentials:
+#      accessKey:
+#      secretKey:
+#
+#    s3:
+#      bucket:
+#      region:
+#        static: ap-northeast-2
+#      stack:
+#        auto: false
 
 logging:
   level:
@@ -212,7 +208,7 @@ file-service:
   url: http://localhost:8080/api/file
 
 post-service:
-    url: http://localhost:9000/api/posts
+  url: http://localhost:9000/api/posts
 
 feign:
   httpclient:
@@ -223,7 +219,6 @@ fegin:
   school:
     appId: JAKDANG-LABS
 
-
 app:
   frontend-url: http://localhost:4173
   frontend-admin-url: http://localhost:7001
@@ -233,5 +228,3 @@ app:
 jasypt:
   encryptor:
     password: ${JASYPT_PASSWORD}
-
-
