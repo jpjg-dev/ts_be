@@ -1,0 +1,259 @@
+# Member Asset / Transaction Hardening Plan
+
+## Goal
+
+Tesseris ERP의 회원 자산/거래 기능을 이력서에 쓸 수 있는 수준으로 고도화한다.
+
+핵심은 기능 추가가 아니라 기존 구현의 위험을 재현하고, 개선 후 같은 조건으로 다시 검증하는 것이다.
+
+## Scope
+
+대상:
+- `api/jihun/memberassetdetails`: 회원 자산 현황, 지급/회수
+- `api/jihun/memberaccount`: 회원 거래 내역 조회
+- `api/jihun/common`: 엑셀 다운로드용 조회 API
+
+제외:
+- 프론트엔드
+- 채팅
+- 토스 충전 승인
+- AWS/S3, SNS 로그인, 외부 파일/Post 서비스
+
+## Environment
+
+- Spring Boot: local profile
+- DB: local Docker MySQL
+- Load tool: JMeter
+- API port: `19091`
+- DB port example: `33006 -> 3306`
+
+JMeter는 GUI로 시나리오를 만들고, 부하 실행은 CLI(non-GUI)로 수행한다. Apache JMeter 공식 문서도 부하 테스트는 GUI가 아니라 CLI 모드를 사용하라고 안내한다.
+
+## Evidence To Collect First
+
+개선 전 반드시 남길 것:
+- 동시 지급/회수 요청 시 최종 잔액과 거래 로그 건수
+- 검색 API의 JMeter 결과: throughput, average, p95, error rate
+- 검색 쿼리의 MySQL `EXPLAIN` 결과: `type`, `key`, `rows`, `filtered`, `Extra`
+- 대용량 엑셀 조회 API의 응답 시간과 실패 여부
+- 테스트 조건: thread count, loop count, ramp-up, DB row count
+
+### AI 사용 기록
+
+작업 근거로 AI(Claude) 사용 기록을 함께 남긴다.
+- 남길 것: 발견한 문제, 근거(`파일:라인`), 선택한 설계와 이유, 기각한 대안.
+- 목적: 의사결정 추적 — 이력서/면접에서 "왜 이렇게 했는지" 설명 가능하게.
+- 위치: `docs/evidence/`에 날짜별 기록(예: `2026-06-26-payment-refactor.md`).
+
+## Phase 1. Baseline Reproduction
+
+### 1. Lost Update 확인
+
+현재 위험:
+- 지급/회수 로직이 `find -> modify -> save` 형태로 누적값을 갱신한다.
+- 동일 회원에 동시 요청이 들어오면 마지막 커밋이 이전 업데이트를 덮어쓸 수 있다.
+
+검증:
+- 동일 회원 1명 생성
+- 시작 잔액 고정
+- JMeter로 같은 회원에게 지급 요청 N건 동시 전송
+- 기대값과 실제 `user_cm` 잔액 비교
+- `user_cm_log` 건수와 성공 응답 수 비교
+
+기록 형식:
+```text
+threads=20, amount=1000
+expected_delta=20000
+actual_delta=?
+success_response_count=?
+log_count=?
+result=lost update reproduced / not reproduced
+```
+
+### 2. 거래 로그 정합성 확인
+
+현재 위험:
+- 잔액 변경과 로그 저장 중간에 실패하면 데이터 불일치가 생길 수 있다.
+
+검증:
+- 로그 저장 실패를 유도할 수 있는 입력 또는 테스트 hook 확인
+- 실패 시 `user_cm` 변경과 `user_cm_log` 저장이 함께 롤백되는지 확인
+
+### 3. 조회 쿼리 병목 확인
+
+현재 위험:
+- `LIKE '%keyword%'`
+- `SUBSTRING_INDEX(email)`
+- 다중 `LEFT JOIN`
+- `Page` count query
+- `ORDER BY`
+
+검증:
+- 회원 자산 현황 검색 API
+- 회원 거래 내역 검색 API
+- 주요 조건별 `EXPLAIN` 수집
+
+확인할 항목:
+- `type=ALL` 여부
+- 사용 인덱스 `key`
+- 예상 row 수 `rows`
+- `Using temporary`, `Using filesort`
+
+검색 쿼리 현황(`AjgMemberAssetDetailsRepository.findMemberAssetDetails`):
+- `SUBSTRING_INDEX(email,'@',1) LIKE '%kw%'` (함수 + 선행 와일드카드 = 인덱스 불가)
+- name/phone `LIKE '%kw%'` (선행 와일드카드)
+- LEFT JOIN 9개 + 파생 테이블 `GROUP BY` 서브쿼리(`temporary_regular_master`)
+- `Page` count 쿼리가 위 전체를 다시 셈
+
+### 4. 회수 동시성 / 음수 정책 확인
+
+현재 위험:
+- 도메인 정책상 가상화폐/포인트 잔액은 음수를 허용할 수 있다.
+- 따라서 문제는 음수 자체가 아니라 동시 회수 요청에서 성공 응답/로그/잔액 반영 수가 불일치하는 것이다.
+- 기존 `processCollection`은 `find -> modify -> save`라 지급과 같은 lost update가 발생할 수 있다.
+- 서비스는 `withdrawal - amount`, 미사용 atomic 쿼리는 `withdrawal + amount`로 부호도 불일치한다.
+
+검증:
+- 잔액 고정 회원에 동일 회원 동시 회수 N건
+- 성공 응답 수, `user_cm_log` 건수/합계, 최종 `user_cm_withdrawal` 변화량 비교
+- 음수 잔액은 허용하되, 요청 수만큼 정확히 반영되는지 확인
+
+### 5. 중복 요청(멱등성) 확인
+
+현재 위험:
+- 지급/회수에 멱등 키가 없다. 더블클릭/재시도/네트워크 재전송 시 같은 요청이 두 번 반영된다.
+
+검증:
+- 동일 논리 요청을 같은 페이로드로 2회 전송
+- `user_cm` 잔액과 `user_cm_log` 건수가 1회분인지 2회분인지 확인
+
+### 6. 부분 쓰기 / 트랜잭션 경계 확인
+
+현재 위험:
+- 잔액 변경과 거래 로그 저장이 같은 트랜잭션에 묶이지 않으면 중간 실패 시 부분 쓰기가 남을 수 있다.
+- 실패를 `return false`로 삼키면 롤백이 일어나지 않아 잔액/로그 정합성이 깨질 수 있다.
+
+검증:
+- 로컬 전용 실패 hook으로 잔액 UPDATE 직후 예외를 발생시킨 뒤 `user_cm`과 `user_cm_log`가 함께 롤백되는지 확인
+- 검증 완료 후 실패 hook은 제거
+
+## Phase 2. Improvements
+
+실행 순서: Phase 1(baseline) 측정 후 → **쓰기 경로(A. 1~5) 먼저, 읽기 경로(B. 6~8) 다음.** A의 쿼리 변경(atomic/가드)은 구조 개선과 한 작업으로 진행한다. 기존의 엉망 메서드를 먼저 부분 수정하지 말고, 재구조화하면서 올바른 쿼리를 새 클래스에 바로 넣는다.
+
+### A. 쓰기 경로 (지급/회수)
+
+#### 1. 구조 리팩토링 (SOLID)
+
+- 지급/회수를 전략으로 분리: `interface AssetTransaction { TxResult applyOne(memberId, amount, reason, idempotencyKey); }`
+  - `PointCredit`(지급), `PointDebit`(회수, 잔액 가드 포함). 각각 `@Service` + `@Transactional applyOne`.
+- 공유 로직은 추출해 주입(중복 방지): `PointBalanceRepository`(atomic update), `TransactionLogService`(로그 + 멱등).
+- 구현 차이만: 방향(deposit+ / withdrawal+), 회수 가드, 로그 코드(payment/transaction/value type index).
+- 디스패치: Spring이 `Map<String, AssetTransaction>` 자동 주입(팩토리 불필요).
+- single/bulk 메서드 통합: 입력은 항상 리스트(1명 = size 1). 기존 6개 중복 메서드 제거.
+
+#### 2. 트랜잭션 경계 = 회원별 개별 트랜잭션 + 결과 리스트
+
+- 오케스트레이터(`@Transactional` 아님)가 회원 루프, 각 회원 `applyOne` 호출.
+- `applyOne`은 별도 빈이라 프록시 적용 → **개별 tx**. 실패 시 throw → 그 회원만 롤백. (self-invocation 문제 소멸)
+- try-catch는 **루프(tx 밖)** 에. catch에서 로그 + 결과 리스트에 실패 사유 수집(나머지 계속).
+- 롤백 기준은 `RuntimeException`(기본). checked면 `rollbackFor` 지정.
+- 독립 지급이라 한 명 실패가 나머지를 막지 않음. 멱등 키로 실패 건만 안전 재처리.
+
+#### 3. Lost Update + 회수 atomic UPDATE
+
+find-modify-save 제거, 단일 atomic UPDATE 사용. 지급/회수 UPDATE는 `AjgUserCmRepository`에 둔다.
+
+지급:
+```sql
+UPDATE user_cm
+SET user_cm_deposit = COALESCE(user_cm_deposit, 0) + :amount
+WHERE user_cm_index = :userIndex
+```
+회수(음수 허용 정책):
+```sql
+UPDATE user_cm
+SET user_cm_withdrawal = COALESCE(user_cm_withdrawal, 0) - :amount
+WHERE user_cm_index = :userIndex
+```
+- affected rows = 0 이면 회원/잔액 row 없음으로 예외 처리.
+- 부호 정책 통일(회수 = withdrawal 감소, current_cm = deposit + withdrawal 기준).
+- 락 선택: 단순 누적은 원자적 update가 최소. `@Version`은 재시도 정책 필요, 비관적 락은 대기 증가로 후순위.
+
+#### 4. 멱등성
+
+- `user_cm_log`에 `payment_idempotency_key VARCHAR(100)` + UNIQUE.
+- 키는 HTTP header `Idempotency-Key`로 받는다.
+- 지급/회수는 각각 독립 멱등성으로 본다. 지급 1차 구현은 `user_cm_log_payment_index=1` 기준.
+- unique 기준은 `(user_cm_log_payment_index, user_index_event_party, payment_idempotency_key)`.
+- 로그 INSERT(키 포함) 시도 → 이미 처리된 키면 잔액 갱신 스킵.
+- 잔액 UPDATE와 로그 INSERT는 같은 트랜잭션 안에서 처리한다.
+
+#### 5. 쓰기 경로 쿼리 최적화
+
+- find-modify-save의 불필요 SELECT 제거(atomic UPDATE가 곧 해결).
+- 레퍼런스 데이터(payment/transaction/value type index)는 enum/상수/캐시 — 매 건 조회 금지.
+- 관리자 user_index는 요청당 1회 조회해 루프 밖에서 재사용.
+- 목표: 단건 약 8쿼리 → 2쿼리(atomic UPDATE + 로그 INSERT), bulk는 상수 조회를 루프 밖으로.
+
+### B. 읽기 경로 (조회/엑셀)
+
+#### 6. 검색 쿼리 / 인덱스 개선
+
+1. EXPLAIN으로 실제 병목 확인
+2. 날짜/거래유형/회원 FK 조건부터 인덱스 검토
+3. `LIKE '%keyword%'`는 인덱스 기대하지 않는다
+4. 이메일 로컬파트 검색은 `SUBSTRING_INDEX` 함수 대신 별도 컬럼 또는 검색 정책 변경
+5. count query가 비싸면 목록 query와 count query 분리
+
+#### 7. N+1 / fetch join
+
+- 회원 자산 검색은 단일 native 쿼리 → N+1 아님.
+- 거래 내역 조회(`memberaccount`)에서 엔티티 연관 지연로딩 N+1 위치를 쿼리 카운트로 확정 후 fetch join 적용.
+
+#### 8. 엑셀 조회 안정화
+
+- API 기준 대용량 조회 병목만 1차 확인. 전체 XLSX 생성은 후순위.
+- 페이지 단위 유지, size 상한, 비동기 파일 생성은 별도 단계로 분리.
+
+## Phase 3. Re-Test
+
+개선 전과 같은 조건으로 다시 측정한다.
+
+필수 비교:
+- 동시 지급/회수 최종 잔액 불일치 여부
+- 성공 응답 수와 로그 건수 일치 여부
+- 검색 API p95
+- 검색 API throughput
+- error rate
+- 주요 쿼리 EXPLAIN 변화
+
+합격 기준:
+- 동일 회원 동시 지급 테스트에서 최종 잔액 불일치 0
+- 성공 응답 수와 거래 로그 건수 일치
+- 동일 회원 동시 회수 테스트에서 성공 응답 수, 로그 건수, 최종 withdrawal 반영 수 일치
+- 동일 멱등 키 중복 요청이 1회분만 반영
+- 로그 저장 실패 시 잔액 변경까지 롤백 (부분 쓰기 0)
+- 검색 API error rate 0
+- 조회 병목 원인이 문서화됨
+
+## Resume Output Target
+
+개선 완료 후 이력서 문장 후보:
+
+```text
+- 기존 회원 자산 지급/회수 로직의 동시 요청 lost update 위험을 JMeter로 재현하고, 원자적 UPDATE 기반 누적 처리로 개선해 최종 잔액 불일치 0 확인
+- 회수도 원자적 UPDATE 기반 누적 처리로 바꿔 동시 회수 시 성공 응답/로그/잔액 반영 수 일치 확인
+- 멱등 키(UNIQUE) 기반 중복 요청 방지를 적용해 재시도/중복 전송 시 이중 반영 0 확인
+- 잔액 변경과 거래 로그 저장을 단일 트랜잭션으로 정리하고 self-invocation으로 무력화되던 트랜잭션 경계를 바로잡아 부분 쓰기 0 확인
+- 회원 자산/거래 검색 쿼리를 MySQL EXPLAIN 기반으로 분석하고 인덱스/검색 조건/fetch join을 조정해 조회 병목 및 N+1 개선
+```
+
+수치가 나오기 전에는 위 문장을 이력서에 쓰지 않는다.
+
+## Official References
+
+- Spring Boot Actuator metrics: https://docs.spring.io/spring-boot/reference/actuator/metrics.html
+- Apache JMeter getting started: https://jmeter.apache.org/usermanual/get-started.html
+- Apache JMeter dashboard report: https://jmeter.apache.org/usermanual/generating-dashboard.html
+- MySQL EXPLAIN: https://dev.mysql.com/doc/refman/8.0/en/explain.html

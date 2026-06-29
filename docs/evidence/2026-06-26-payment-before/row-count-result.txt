@@ -1,0 +1,9 @@
+table_name      count
+users           10000
+user_tesseris   10000
+user_cm         10000
+user_cm_log     100001
+
+baseline
+user_cm_index   user_cm_deposit   user_cm_withdrawal   current_cm
+2               100000            0                    100000

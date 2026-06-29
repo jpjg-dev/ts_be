@@ -1,0 +1,21 @@
+timeStamp,elapsed,label,responseCode,responseMessage,threadName,dataType,success,failureMessage,bytes,sentBytes,grpThreads,allThreads,URL,Latency,IdleTime,Connect
+1782712230429,253,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-4,text,true,,657,677,9,9,http://host.docker.internal:19091/api/memberassetdetails/collection,248,0,2
+1782712230578,104,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-7,text,true,,657,677,9,9,http://host.docker.internal:19091/api/memberassetdetails/collection,99,0,2
+1782712230372,310,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-2,text,true,,657,677,9,9,http://host.docker.internal:19091/api/memberassetdetails/collection,305,0,31
+1782712230478,204,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-5,text,true,,657,677,9,9,http://host.docker.internal:19091/api/memberassetdetails/collection,199,0,2
+1782712230379,303,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-3,text,true,,657,677,9,9,http://host.docker.internal:19091/api/memberassetdetails/collection,303,0,24
+1782712230529,153,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-6,text,true,,657,677,9,9,http://host.docker.internal:19091/api/memberassetdetails/collection,148,0,2
+1782712230372,321,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-1,text,true,,657,677,3,3,http://host.docker.internal:19091/api/memberassetdetails/collection,321,0,31
+1782712230628,74,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-8,text,true,,657,677,2,2,http://host.docker.internal:19091/api/memberassetdetails/collection,74,0,2
+1782712230678,33,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-9,text,true,,657,677,1,1,http://host.docker.internal:19091/api/memberassetdetails/collection,33,0,3
+1782712230729,20,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-10,text,true,,657,677,1,1,http://host.docker.internal:19091/api/memberassetdetails/collection,20,0,2
+1782712230778,18,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-11,text,true,,657,677,1,1,http://host.docker.internal:19091/api/memberassetdetails/collection,18,0,2
+1782712230830,20,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-12,text,true,,657,677,1,1,http://host.docker.internal:19091/api/memberassetdetails/collection,20,0,3
+1782712230879,24,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-13,text,true,,657,677,1,1,http://host.docker.internal:19091/api/memberassetdetails/collection,24,0,4
+1782712230929,21,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-14,text,true,,657,677,1,1,http://host.docker.internal:19091/api/memberassetdetails/collection,20,0,1
+1782712230978,19,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-15,text,true,,657,677,1,1,http://host.docker.internal:19091/api/memberassetdetails/collection,19,0,2
+1782712231028,19,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-16,text,true,,657,677,1,1,http://host.docker.internal:19091/api/memberassetdetails/collection,19,0,2
+1782712231079,18,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-17,text,true,,657,677,1,1,http://host.docker.internal:19091/api/memberassetdetails/collection,18,0,2
+1782712231129,19,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-18,text,true,,657,677,1,1,http://host.docker.internal:19091/api/memberassetdetails/collection,19,0,2
+1782712231178,19,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-19,text,true,,657,677,1,1,http://host.docker.internal:19091/api/memberassetdetails/collection,19,0,2
+1782712231229,18,POST /api/memberassetdetails/collection,200,,20 concurrent collection requests 1-20,text,true,,657,677,1,1,http://host.docker.internal:19091/api/memberassetdetails/collection,18,0,1

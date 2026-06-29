@@ -1,0 +1,39 @@
+# Evidence
+
+개선 전(before) / 후(after) 측정 근거를 **항목별 폴더**로 저장한다. 폴더명: `YYYY-MM-DD-<item>-<before|after>`.
+
+## Phase 1 Before 항목
+
+| item | 폴더 | 상태 |
+| --- | --- | --- |
+| lost update (동시 지급) | `2026-06-26-payment-before` | DONE — 재현됨 (delta 20000 기대 → 16000, 4000 유실) |
+| collection lost update (동시 회수) | `collection-negative-before` | DONE — 재현됨 (20건 성공/로그 20건, withdrawal -20000 기대 → -8000, 12건 유실) |
+| collection lost update (동시 회수) | `2026-06-29-collection-after` | DONE — 개선 확인 (20건 성공/로그 20건, withdrawal -20000 정확히 반영, 유실 0) |
+| payment idempotency (지급 중복 요청) | `idempotency-before` | DONE — 재현됨 (같은 key 2회 요청, deposit +2000, log 2건) |
+| payment idempotency (지급 중복 요청) | `2026-06-29-idempotency-payment-after` | DONE — 개선 확인 (같은 key 2회 요청, deposit +1000, log 1건, key 1건) |
+| search bottleneck (EXPLAIN / p95) | `search-explain-before` | TODO |
+| partial write / rollback | `2026-06-29-partial-write-rollback` | DONE — 잔액 UPDATE 후 강제 실패 시 deposit/log 모두 롤백 확인, 검증용 hook 제거 |
+| excel large query | (후순위) | - |
+
+각 폴더 표준 구성: `summary.md`, `test-plan.jmx`(JMeter면), `result.jtl`, `html-report/`, `*.sql`, `*-result.txt`, `run-command.txt`.
+
+## 공용 스크립트 (`scripts/`)
+
+```powershell
+# 1) 멤버 기준값 리셋 (잔액 + 테스트 로그 삭제)
+.\scripts\reset-member.ps1 -Member 2 -Deposit 100000 -Reasons @('jmeter-payment-before')
+
+# 2) JMeter 실행 (토큰 자동 mint + 이전 결과 정리 + docker run, 한 프로세스)
+.\scripts\run-jmeter.ps1 -Evidence "C:\Users\jipijigi\Desktop\Workspaces\Tesseris\ERP-Tesseris-springboot\docs\evidence\2026-06-26-payment-before"
+
+# 3) 토큰만 따로 필요할 때
+$token = & .\scripts\mint-token.ps1
+```
+
+토큰: 로컬 JWT secret(`local-test-secret-key-...`)로 HS256 mint. claims = category=access, role=ROLE_ADMIN, userId=시드 유저. 기본 1시간 만료. **PowerShell 변수는 호출 간 유지 안 되므로 mint와 docker run은 같은 스크립트(run-jmeter.ps1)에서 함.**
+
+## 주의
+
+- 재실행 전 항상 `reset-member.ps1`로 기준값 초기화 (잔액 오염 방지).
+- before 측정 후 Phase 2 개선 → 같은 시나리오로 after 폴더에 재측정 → 비교.
+- 토큰/DB 비번은 로컬 테스트 전용. 운영 값 아님.

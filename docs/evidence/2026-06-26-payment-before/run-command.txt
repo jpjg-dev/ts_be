@@ -1,0 +1,1 @@
+docker run --rm -v <absolute evidence path>:/work justb4/jmeter:latest -n -t /work/test-plan.jmx -l /work/result.jtl -e -o /work/html-report "-JauthToken=<redacted>"

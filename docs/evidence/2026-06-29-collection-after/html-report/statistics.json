@@ -1,0 +1,34 @@
+{
+  "Total" : {
+    "transaction" : "Total",
+    "sampleCount" : 20,
+    "errorCount" : 0,
+    "errorPct" : 0.0,
+    "meanResTime" : 98.5,
+    "medianResTime" : 22.5,
+    "minResTime" : 18.0,
+    "maxResTime" : 321.0,
+    "pct1ResTime" : 309.3,
+    "pct2ResTime" : 320.45,
+    "pct3ResTime" : 321.0,
+    "throughput" : 22.857142857142858,
+    "receivedKBytesPerSec" : 14.665178571428571,
+    "sentKBytesPerSec" : 15.111607142857142
+  },
+  "POST /api/memberassetdetails/collection" : {
+    "transaction" : "POST /api/memberassetdetails/collection",
+    "sampleCount" : 20,
+    "errorCount" : 0,
+    "errorPct" : 0.0,
+    "meanResTime" : 98.5,
+    "medianResTime" : 22.5,
+    "minResTime" : 18.0,
+    "maxResTime" : 321.0,
+    "pct1ResTime" : 309.3,
+    "pct2ResTime" : 320.45,
+    "pct3ResTime" : 321.0,
+    "throughput" : 22.857142857142858,
+    "receivedKBytesPerSec" : 14.665178571428571,
+    "sentKBytesPerSec" : 15.111607142857142
+  }
+}

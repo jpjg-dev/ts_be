@@ -1,0 +1,22 @@
+payment-before / lost update baseline result
+run: 2026-06-26, JMeter Docker (justb4/jmeter), 20 threads, ramp 1s, loop 1, amount 1000
+
+HTTP results (result.jtl): 200 x 20, error 0
+
+balance (user_cm, user_cm_index=2)
+  before: deposit=100000, withdrawal=0, current_cm=100000
+  after : deposit=116000, withdrawal=0, current_cm=116000
+
+transaction log (user_cm_log, party=2, reason='jmeter-payment-before')
+  log_count=20
+  log_sum=20000
+
+expected_delta = 20000
+actual_delta   = 16000
+lost           = 4000  (4 of 20 updates overwritten)
+
+result = LOST UPDATE REPRODUCED
+note: 20 success responses + 20 log rows (sum 20000) but balance only +16000.
+      log vs balance mismatch is the lost-update signature. cause = find-modify-save
+      (read deposit -> +amount -> save) across 20 concurrent transactions without
+      atomic UPDATE / locking.

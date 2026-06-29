@@ -1,0 +1,28 @@
+payment-after / lost update fixed (atomic UPDATE)
+run: 2026-06-29, JMeter Docker (justb4/jmeter), 20 threads, ramp 1s, loop 1, amount 1000
+
+code change: processPayment now uses atomic
+  UPDATE user_cm cm JOIN user_tesseris ut ON cm.user_cm_index = ut.user_index
+  SET cm.user_cm_deposit = cm.user_cm_deposit + :amount WHERE ut.users_id = :userId
+  (increaseCmDepositByUserId) + insertPaymentLog, throws on updatedRows != 1.
+  Replaces the old find -> modify -> save. Request body now uses userId (UUID).
+
+HTTP results (result.jtl): 200 x 20, error 0
+elapsed: avg 28ms, max 77ms, min 18ms
+
+balance (user_cm, user_cm_index=2)
+  before: deposit=100000, current_cm=100000
+  after : deposit=120000, current_cm=120000
+
+transaction log (user_cm_log, party=2, reason='jmeter-payment-after')
+  log_count=20
+  log_sum=20000
+
+expected_delta = 20000
+actual_delta   = 20000
+lost           = 0
+
+result = LOST UPDATE FIXED
+compare with before (2026-06-26-payment-before): delta 16000 (4000 lost) -> 20000 (0 lost).
+note: atomic UPDATE removes the read-modify-save window, so 20 concurrent requests
+      all apply. Side effect: avg latency 68ms -> 28ms (fewer queries per request).
