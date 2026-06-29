@@ -43,8 +43,8 @@ spring:
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
     url: ${DB_URL}
-    username: ${DB_USER}
-    password: ${DB_PASSWORD}
+    username: ${DB_USER:tesseris}
+    password: ${DB_PASSWORD:a123456789}
 
     #JWT 임시 셋팅
   jwt:
@@ -57,13 +57,13 @@ spring:
         3600000  # 1시간 (기존 10시간에서 조정)
         # expired: 10000 # 정은 테스트용 10초
     secret:
-      code: ${JWT_SECRET}
+      code: ${JWT_SECRET:local-test-secret-key-local-test-secret-key}
 
   # Data JPA 설정
   jpa:
     show-sql: true # SQL 쿼리 출력 여부
     hibernate:
-      ddl-auto: none # 자동. 테이블 자동 생성 DB에 맞춰서 설정
+      ddl-auto: update # 자동. 테이블 자동 생성 DB에 맞춰서 설정
       naming:
         physical-strategy: org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl
         implicit-strategy: org.hibernate.boot.model.naming.ImplicitNamingStrategyLegacyJpaImpl
@@ -95,8 +95,8 @@ spring:
   mail:
     host: smtp.naver.com
     port: 587
-    username: ${NAVER_EMAIL}
-    password: ${NAVER_EMAIL_PASSWORD}
+    username: ${NAVER_EMAIL:local@example.com}
+    password: ${NAVER_EMAIL_PASSWORD:local-dummy}
     properties:
       mail:
         smtp:
@@ -131,7 +131,7 @@ spring:
 # 카카오 API 설정
 kakao:
   api:
-    key: ${KAKAORESTAPIKEY}
+    key: ${KAKAORESTAPIKEY:local-dummy}
 
 #              - profile_nickname
 #              - profile_image
@@ -193,11 +193,11 @@ kakao:
 cloud:
   aws:
     credentials:
-      accessKey: ${AWS_ACCESS_KEY}
-      secretKey: ${AWS_SECRET_KEY}
+      accessKey: ${AWS_ACCESS_KEY:local-dummy}
+      secretKey: ${AWS_SECRET_KEY:local-dummy}
     
     s3:
-      bucket: ${AWS_S3_BUCKET}
+      bucket: ${AWS_S3_BUCKET:local-dummy}
       region:
         static: ap-northeast-2
       stack:
@@ -261,7 +261,7 @@ app:
 
 jasypt:
   encryptor:
-    password: ${JASYPT_PASSWORD}
+    password: ${JASYPT_PASSWORD:local-jasypt-password}
     
 toss:
-  secret-key: ${TOSS_SECRET_KEY}
+  secret-key: ${TOSS_SECRET_KEY:}
