@@ -31,27 +31,46 @@ public class UserCm {
     @Column(name = "user_cm_index")
     private Integer userCmIndex;
 
+    @Builder.Default
     @Column(name = "user_cm_deposit")
-    private Integer userCmDeposit;
+    private Integer userCmDeposit = 0;
 
+    @Builder.Default
     @Column(name = "user_cm_withdrawal")
-    private Integer userCmWithdrawal;
+    private Integer userCmWithdrawal = 0;
 
+    @Builder.Default
     @Column(name = "user_cash_deposit")
-    private Integer userCashDeposit;
+    private Integer userCashDeposit = 0;
 
+    @Builder.Default
     @Column(name = "user_cash_withdrawal")
-    private Integer userCashWithdrawal;
+    private Integer userCashWithdrawal = 0;
 
+    @Builder.Default
     @Column(name = "user_cmp_deposit")
-    private Integer userCmpDeposit;
+    private Integer userCmpDeposit = 0;
 
+    @Builder.Default
     @Column(name = "user_cmp_withdrawal")
-    private Integer userCmpWithdrawal;
+    private Integer userCmpWithdrawal = 0;
 
+    @Builder.Default
     @Column(name = "user_cmp_init")
-    private Integer userCmpInit;
+    private Integer userCmpInit = 0;
 
     @Column(name = "user_cm_pincode", length = 6)
     private String userCmPincode;
+
+    @PrePersist
+    @PreUpdate
+    private void normalizeNullBalances() {
+        if (userCmDeposit == null) userCmDeposit = 0;
+        if (userCmWithdrawal == null) userCmWithdrawal = 0;
+        if (userCashDeposit == null) userCashDeposit = 0;
+        if (userCashWithdrawal == null) userCashWithdrawal = 0;
+        if (userCmpDeposit == null) userCmpDeposit = 0;
+        if (userCmpWithdrawal == null) userCmpWithdrawal = 0;
+        if (userCmpInit == null) userCmpInit = 0;
+    }
 } 

@@ -2,23 +2,13 @@ package com.jakdang.labs.api.jihun.memberassetdetails.service;
 
 import com.jakdang.labs.api.jihun.memberassetdetails.dto.MemberAssetDetailsResponseDto;
 import com.jakdang.labs.api.jihun.memberassetdetails.dto.MemberAssetDetailsSearchDto;
+import com.jakdang.labs.api.jihun.memberassetdetails.dto.MemberAssetTransactionRequest;
 import com.jakdang.labs.api.jihun.memberassetdetails.repository.AjgMemberAssetDetailsRepository;
 import com.jakdang.labs.api.jihun.memberassetdetails.repository.AjgUserCmLogRepository;
-import com.jakdang.labs.api.jihun.memberassetdetails.repository.AjgUserCmLogPaymentRepository;
-import com.jakdang.labs.api.jihun.memberassetdetails.repository.AjgUserCmLogTransactionTypeRepository;
-import com.jakdang.labs.api.jihun.memberassetdetails.repository.AjgUserCmLogValueTypeRepository;
 import com.jakdang.labs.api.jihun.memberassetdetails.repository.AjgUserCmRepository;
-import com.jakdang.labs.entity.UserCm;
-import com.jakdang.labs.entity.UserCmLog;
-import com.jakdang.labs.entity.UserCmLogPayment;
-import com.jakdang.labs.entity.UserCmLogTransactionType;
-import com.jakdang.labs.entity.UserCmLogValueType;
-import com.jakdang.labs.entity.UserTesseris;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.Authentication;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -28,9 +18,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.stream.Collectors;
-import java.util.HashMap;
 import java.util.ArrayList;
 import java.util.UUID;
 
@@ -41,33 +29,7 @@ public class AjgMemberAssetDetailsService {
     
     private final AjgMemberAssetDetailsRepository ajgMemberAssetDetailsRepository;
     private final AjgUserCmLogRepository userCmLogRepository;
-    private final AjgUserCmLogPaymentRepository userCmLogPaymentRepository;
-    private final AjgUserCmLogTransactionTypeRepository userCmLogTransactionTypeRepository;
-    private final AjgUserCmLogValueTypeRepository userCmLogValueTypeRepository;
     private final AjgUserCmRepository userCmRepository;
-    
-    /**
-     * 현재 로그인한 사용자의 user_index를 가져오는 메서드
-     */
-    private Integer getCurrentUserIndex() {
-        try {
-            Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-            if (authentication != null && authentication.getPrincipal() instanceof com.jakdang.labs.api.auth.dto.CustomUserDetails) {
-                com.jakdang.labs.api.auth.dto.CustomUserDetails userDetails = 
-                    (com.jakdang.labs.api.auth.dto.CustomUserDetails) authentication.getPrincipal();
-                String userId = userDetails.getUserId();
-                
-                // userId로 UserTesseris 조회하여 user_index 반환
-                Optional<UserTesseris> userOpt = ajgMemberAssetDetailsRepository.findByUsersId_Id(userId);
-                if (userOpt.isPresent()) {
-                    return userOpt.get().getUserIndex();
-                }
-            }
-        } catch (Exception e) {
-            log.error("현재 사용자 정보 조회 중 오류: {}", e.getMessage());
-        }
-        return null; // 현재 사용자 정보를 가져올 수 없는 경우
-    }
     
     public Page<MemberAssetDetailsResponseDto> searchMemberAssetDetails(MemberAssetDetailsSearchDto searchDto) {
         // 요청된 크기 우선 사용, 기본값 25
@@ -160,274 +122,77 @@ public class AjgMemberAssetDetailsService {
             .collect(Collectors.toList());
     }
     
-    @Transactional
-    public boolean processPayment(String memberId, Integer amount, String reason, Integer currentCmHeld) {
+    public PaymentResult processPayment(
+            String userId,
+            Integer amount,
+            String reason,
+            String adminUserId,
+            String idempotencyKey) {
         try {
-            log.info("TS 지급 처리: {}, 금액: {}, 사유: {}", memberId, amount, reason);
-            // 1. 회원 조회 (user_index로 조회)
-            Optional<UserTesseris> memberOpt = ajgMemberAssetDetailsRepository.findByUserIndex(Integer.parseInt(memberId));
-            if (!memberOpt.isPresent()) {
-                log.error("TS 지급 처리 실패: 회원을 찾을 수 없습니다. {}", memberId);
-                return false;
-            }
-            UserTesseris member = memberOpt.get();
+            log.info("TS 지급 처리: {}, 금액: {}, 사유: {}", userId, amount, reason);
 
-            // 2. 기존 user_cm 값 조회 및 누적 저장 (JPA)
-            Optional<UserCm> userCmOpt = userCmRepository.findById(member.getUserIndex());
-            UserCm userCm;
-            if (userCmOpt.isPresent()) {
-                userCm = userCmOpt.get();
-                int currentDeposit = userCm.getUserCmDeposit() == null ? 0 : userCm.getUserCmDeposit();
-                userCm.setUserCmDeposit(currentDeposit + amount);
-            } else {
-                userCm = UserCm.builder()
-                        .userCmIndex(member.getUserIndex())
-                        .userCmDeposit(amount)
-                        .userCmWithdrawal(0)
-                        .userCashDeposit(0)
-                        .userCashWithdrawal(0)
-                        .userCmpDeposit(0)
-                        .userCmpWithdrawal(0)
-                        .userCmpInit(0)
-                        .userCmPincode(null)
-                        .build();
-            }
-            userCmRepository.save(userCm);
+            if (idempotencyKey != null && !idempotencyKey.trim().isEmpty()) {
+                String normalizedKey = idempotencyKey.trim();
+                int insertedLogs = userCmLogRepository.insertPaymentLogWithIdempotencyKey(
+                    adminUserId,
+                    userId,
+                    amount,
+                    reason,
+                    normalizedKey
+                );
 
-            // 3. 거래 내역 기록
-            boolean logResult = createPaymentLog(member, amount, reason);
-            if (!logResult) {
-                log.error("거래 내역 기록 실패");
-                return false;
+                if (insertedLogs == 0) {
+                    int existingLogs = userCmLogRepository.countPaymentLogByIdempotencyKey(userId, normalizedKey);
+                    if (existingLogs > 0) {
+                        log.info("이미 처리된 지급 요청 스킵: userId={}, idempotencyKey={}", userId, normalizedKey);
+                        return new PaymentResult(userId, true, "이미 처리된 요청");
+                    }
+                    throw new IllegalStateException("거래 내역 기록 실패: " + userId);
+                }
+
+                int updatedRows = userCmRepository.increaseCmDepositByUserId(userId, amount);
+                if (updatedRows != 1) {
+                    throw new IllegalStateException("회원 CM 잔액 갱신 실패: " + userId);
+                }
+
+                return new PaymentResult(userId, true, "처리 완료");
             }
-            return true;
+
+            int updatedRows = userCmRepository.increaseCmDepositByUserId(userId, amount);
+            if (updatedRows != 1) {
+                throw new IllegalStateException("회원 CM 잔액 갱신 실패: " + userId);
+            }
+
+            int insertedLogs = userCmLogRepository.insertPaymentLog(adminUserId, userId, amount, reason);
+            if (insertedLogs != 1) {
+                throw new IllegalStateException("거래 내역 기록 실패: " + userId);
+            }
+            return new PaymentResult(userId, true, "처리 완료");
         } catch (Exception e) {
-            log.error("TS 지급 처리 중 오류: {}", e.getMessage());
-            return false;
+            log.error("TS 지급 처리 중 오류: {}", e.getMessage(), e);
+            throw new RuntimeException("TS 지급 처리 중 오류: " + e.getMessage(), e);
         }
     }
     
-    /**
-     * 지급 거래 내역 기록
-     */
-    private boolean createPaymentLog(UserTesseris member, Integer amount, String reason) {
+    public boolean processCollection(String userId, Integer amount, String reason, String adminUserId) {
         try {
-            // 1. 지급 관련 인덱스 조회
-            Optional<UserCmLogPayment> paymentOpt = userCmLogPaymentRepository.findByUserCmLogPaymentIndex(1);
-            Optional<UserCmLogTransactionType> transactionOpt = userCmLogTransactionTypeRepository.findByUserCmLogTransactionTypeIndex(2);
-            Optional<UserCmLogValueType> valueTypeOpt = userCmLogValueTypeRepository.findByUserCmLogValueTypeIndex(2);
-            
-            if (!paymentOpt.isPresent() || !transactionOpt.isPresent() || !valueTypeOpt.isPresent()) {
-                log.error("거래 내역 기록 실패: 필요한 인덱스를 찾을 수 없습니다.");
-                return false;
-            }
-            
-            // 2. UserCmLog 엔티티 생성
-            // 현재 로그인한 사용자(관리자)의 user_index 가져오기
-            Integer currentUserIndex = getCurrentUserIndex();
-            if (currentUserIndex == null) {
-                log.error("현재 로그인한 사용자 정보를 가져올 수 없습니다.");
-                return false;
-            }
-            
-            // 현재 로그인한 사용자(관리자) 정보 조회
-            Optional<UserTesseris> currentUserOpt = ajgMemberAssetDetailsRepository.findByUserIndex(currentUserIndex);
-            if (!currentUserOpt.isPresent()) {
-                log.error("현재 로그인한 사용자 정보를 찾을 수 없습니다. user_index: {}", currentUserIndex);
-                return false;
-            }
-            UserTesseris currentUser = currentUserOpt.get();
-            
-            UserCmLog userCmLog = UserCmLog.builder()
-                .userCmLogPaymentIndex(paymentOpt.get().getUserCmLogPaymentIndex())
-                .userCmLogTransactionTypeIndex(transactionOpt.get().getUserCmLogTransactionTypeIndex())
-                .userCmLogValueTypeIndex(valueTypeOpt.get().getUserCmLogValueTypeIndex())
-                .userIndexEventTrigger(currentUser) // 지급을 실행한 관리자
-                .userIndexEventParty(member) // 지급을 받는 회원
-                .userCmLogValue(amount)
-                .userCmLogReason(reason)
-                .userCmLogCreateTime(LocalDateTime.now())
-                .build();
-            
-            // 3. 로그 저장
-            userCmLogRepository.save(userCmLog);
-            
-            log.info("거래 내역 기록 완료: {}, 금액: {}", member.getUserIndex(), amount);
-            return true;
-            
-        } catch (Exception e) {
-            log.error("거래 내역 기록 중 오류: {}", e.getMessage());
-            return false;
-        }
-    }
-    
-    @Transactional
-    public boolean processCollection(String memberId, Integer amount, String reason, Integer currentCmHeld) {
-        try {
-            log.info("TS 회수 처리: {}, 금액: {}, 사유: {}", memberId, amount, reason);
-            // 1. 회원 조회 (user_index로 조회)
-            Optional<UserTesseris> memberOpt = ajgMemberAssetDetailsRepository.findByUserIndex(Integer.parseInt(memberId));
-            if (!memberOpt.isPresent()) {
-                log.error("TS 회수 처리 실패: 회원을 찾을 수 없습니다. {}", memberId);
-                return false;
-            }
-            UserTesseris member = memberOpt.get();
+            log.info("TS 회수 처리: {}, 금액: {}, 사유: {}", userId, amount, reason);
 
-            // 2. 기존 user_cm 값 조회 및 누적 저장 (JPA)
-            Optional<UserCm> userCmOpt = userCmRepository.findById(member.getUserIndex());
-            UserCm userCm;
-            if (userCmOpt.isPresent()) {
-                userCm = userCmOpt.get();
-                int currentWithdrawal = userCm.getUserCmWithdrawal() == null ? 0 : userCm.getUserCmWithdrawal();
-                userCm.setUserCmWithdrawal(currentWithdrawal - amount); // 음수로 차감
-            } else {
-                userCm = UserCm.builder()
-                        .userCmIndex(member.getUserIndex())
-                        .userCmDeposit(0)
-                        .userCmWithdrawal(amount)
-                        .userCashDeposit(0)
-                        .userCashWithdrawal(0)
-                        .userCmpDeposit(0)
-                        .userCmpWithdrawal(0)
-                        .userCmpInit(0)
-                        .userCmPincode(null)
-                        .build();
+            int updatedRows = userCmRepository.decreaseCmWithdrawalByUserId(userId, amount);
+            if (updatedRows != 1) {
+                throw new IllegalStateException("회원 CM 회수 갱신 실패: " + userId);
             }
-            userCmRepository.save(userCm);
 
-            // 3. 거래 내역 기록
-            boolean logResult = createCollectionLog(member, amount, reason);
-            if (!logResult) {
-                log.error("거래 내역 기록 실패");
-                return false;
+            int insertedLogs = userCmLogRepository.insertCollectionLog(adminUserId, userId, amount, reason);
+            if (insertedLogs != 1) {
+                throw new IllegalStateException("회수 거래 내역 기록 실패: " + userId);
             }
+
             return true;
         } catch (Exception e) {
             log.error("TS 회수 처리 중 오류: {}", e.getMessage());
-            return false;
+            throw new RuntimeException("TS 회수 처리 중 오류: " + e.getMessage(), e);
         }
-    }
-    
-    /**
-     * 회수 거래 내역 기록
-     */
-    private boolean createCollectionLog(UserTesseris member, Integer amount, String reason) {
-        try {   
-            // 1. 회수 관련 인덱스 조회
-            Optional<UserCmLogPayment> paymentOpt = userCmLogPaymentRepository.findByUserCmLogPaymentIndex(2);
-            Optional<UserCmLogTransactionType> transactionOpt = userCmLogTransactionTypeRepository.findByUserCmLogTransactionTypeIndex(3);
-            Optional<UserCmLogValueType> valueTypeOpt = userCmLogValueTypeRepository.findByUserCmLogValueTypeIndex(2);
-            
-            if (!paymentOpt.isPresent() || !transactionOpt.isPresent() || !valueTypeOpt.isPresent()) {
-                log.error("거래 내역 기록 실패: 필요한 인덱스를 찾을 수 없습니다.");
-                return false;
-            }
-            
-            // 2. UserCmLog 엔티티 생성
-            // 현재 로그인한 사용자(관리자)의 user_index 가져오기
-            Integer currentUserIndex = getCurrentUserIndex();
-            if (currentUserIndex == null) {
-                log.error("현재 로그인한 사용자 정보를 가져올 수 없습니다.");
-                return false;
-            }
-            
-            // 현재 로그인한 사용자(관리자) 정보 조회
-            Optional<UserTesseris> currentUserOpt = ajgMemberAssetDetailsRepository.findByUserIndex(currentUserIndex);
-            if (!currentUserOpt.isPresent()) {
-                log.error("현재 로그인한 사용자 정보를 찾을 수 없습니다. user_index: {}", currentUserIndex);
-                return false;
-            }
-            UserTesseris currentUser = currentUserOpt.get();
-            
-            UserCmLog userCmLog = UserCmLog.builder()
-                .userCmLogPaymentIndex(paymentOpt.get().getUserCmLogPaymentIndex())
-                .userCmLogTransactionTypeIndex(transactionOpt.get().getUserCmLogTransactionTypeIndex())
-                .userCmLogValueTypeIndex(valueTypeOpt.get().getUserCmLogValueTypeIndex())
-                .userIndexEventTrigger(currentUser) // 회수를 실행한 관리자
-                .userIndexEventParty(member) // 회수를 받는 회원
-                .userCmLogValue(amount)
-                .userCmLogReason(reason)
-                .userCmLogCreateTime(LocalDateTime.now())
-                .build();
-            
-            // 3. 로그 저장
-            userCmLogRepository.save(userCmLog);
-            
-            log.info("거래 내역 기록 완료: {}, 금액: {}", member.getUserIndex(), amount);
-            return true;
-            
-        } catch (Exception e) {
-            log.error("거래 내역 기록 중 오류: {}", e.getMessage());
-            return false;
-        }
-    }
-    
-    /**
-     * 다중 TS 지급 처리
-     * 각 회원마다 개별 트랜잭션과 로그 발생
-     */
-    public List<Map<String, Object>> processBulkPayment(List<Map<String, Object>> members, Integer amount, String reason) {
-        return members.stream().map(member -> {
-            try {
-                String memberId = (String) member.get("memberId");
-                Integer currentCmHeld = (Integer) member.get("currentCmHeld");
-                
-                log.info("다중 TS 지급 처리 시작: {}, 금액: {}", memberId, amount);
-                
-                // 각 회원별로 개별 트랜잭션 처리
-                boolean result = processPayment(memberId, amount, reason, currentCmHeld);
-                
-                log.info("다중 TS 지급 처리 완료: {}, 결과: {}", memberId, result);
-                
-                Map<String, Object> resultMap = new HashMap<>();
-                resultMap.put("memberId", memberId);
-                resultMap.put("success", result);
-                resultMap.put("message", result ? "처리 완료" : "처리 실패");
-                return resultMap;
-            } catch (Exception e) {
-                String memberId = (String) member.get("memberId");
-                log.error("다중 TS 지급 처리 중 오류: {}, {}", memberId, e.getMessage());
-                Map<String, Object> resultMap = new HashMap<>();
-                resultMap.put("memberId", memberId);
-                resultMap.put("success", false);
-                resultMap.put("message", "처리 중 오류 발생: " + e.getMessage());
-                return resultMap;
-            }
-        }).collect(Collectors.toList());
-    }
-    
-    /**
-     * 다중 TS 회수 처리
-     * 각 회원마다 개별 트랜잭션과 로그 발생
-     */
-    public List<Map<String, Object>> processBulkCollection(List<Map<String, Object>> members, Integer amount, String reason) {
-        return members.stream().map(member -> {
-            try {
-                String memberId = (String) member.get("memberId");
-                Integer currentCmHeld = (Integer) member.get("currentCmHeld");
-                
-                log.info("다중 TS 회수 처리 시작: {}, 금액: {}", memberId, amount);
-                
-                // 각 회원별로 개별 트랜잭션 처리
-                boolean result = processCollection(memberId, amount, reason, currentCmHeld);
-                
-                log.info("다중 TS 회수 처리 완료: {}, 결과: {}", memberId, result);
-                
-                Map<String, Object> resultMap = new HashMap<>();
-                resultMap.put("memberId", memberId);
-                resultMap.put("success", result);
-                resultMap.put("message", result ? "처리 완료" : "처리 실패");
-                return resultMap;
-            } catch (Exception e) {
-                String memberId = (String) member.get("memberId");
-                log.error("다중 TS 회수 처리 중 오류: {}, {}", memberId, e.getMessage());
-                Map<String, Object> resultMap = new HashMap<>();
-                resultMap.put("memberId", memberId);
-                resultMap.put("success", false);
-                resultMap.put("message", "처리 중 오류 발생: " + e.getMessage());
-                return resultMap;
-            }
-        }).collect(Collectors.toList());
     }
     
     /**
@@ -435,10 +200,15 @@ public class AjgMemberAssetDetailsService {
      * 모든 회원이 성공해야만 커밋, 하나라도 실패하면 전체 롤백
      */
     @Transactional
-    public BulkPaymentResult processBulkPaymentWithFullTransaction(List<Map<String, Object>> members, Integer amount, String reason) {
+    public BulkPaymentResult processBulkPaymentWithFullTransaction(
+            List<MemberAssetTransactionRequest.MemberTarget> members,
+            Integer amount,
+            String reason,
+            String adminUserId,
+            String idempotencyKey) {
         String transactionId = UUID.randomUUID().toString();
         List<PaymentResult> results = new ArrayList<>();
-        List<String> memberIds = new ArrayList<>();
+        List<String> userIds = new ArrayList<>();
         
         log.info("=== 전체 트랜잭션 TS 지급 시작 ===");
         log.info("트랜잭션 ID: {}", transactionId);
@@ -447,59 +217,33 @@ public class AjgMemberAssetDetailsService {
         log.info("사유: {}", reason);
         
         try {
-            // 1단계: 모든 회원 검증
-            System.out.println("=== 1단계: 회원 검증 시작 ===");
-            for (Map<String, Object> member : members) {
-                String memberId = (String) member.get("memberId");
-                memberIds.add(memberId);
+            log.info("=== TS 지급 처리 시작 ===");
+            for (MemberAssetTransactionRequest.MemberTarget member : members) {
+                String userId = member.getUserId();
+                userIds.add(userId);
                 
-                // 회원 존재 여부 확인 (user_index로 조회)
-                Optional<UserTesseris> memberOpt = ajgMemberAssetDetailsRepository.findByUserIndex(Integer.parseInt(memberId));
-                if (!memberOpt.isPresent()) {
-                    String errorMsg = "회원을 찾을 수 없습니다: " + memberId;
-                    System.err.println(errorMsg);
-                    throw new RuntimeException(errorMsg);
-                }
+                log.info("회원 처리 시작: {}", userId);
                 
-                System.out.println("회원 검증 완료: " + memberId);
-            }
-            
-            // 2단계: 모든 회원 처리
-            log.info("=== 2단계: TS 지급 처리 시작 ===");
-            for (Map<String, Object> member : members) {
-                String memberId = (String) member.get("memberId");
-                Integer currentCmHeld = (Integer) member.get("currentCmHeld");
+                PaymentResult result = processPayment(userId, amount, reason, adminUserId, idempotencyKey);
                 
-                log.info("회원 처리 시작: {}", memberId);
-                
-                // 개별 회원 처리
-                boolean result = processPayment(memberId, amount, reason, currentCmHeld);
-                
-                if (result) {
-                    results.add(new PaymentResult(memberId, true, "처리 완료"));
-                    log.info("회원 처리 성공: {}", memberId);
+                if (result.isSuccess()) {
+                    results.add(result);
+                    log.info("회원 처리 성공: {}", userId);
                 } else {
-                    String errorMsg = "회원 처리 실패: " + memberId;
+                    String errorMsg = "회원 처리 실패: " + userId;
                     log.error(errorMsg);
                     throw new RuntimeException(errorMsg);
                 }
             }
             
-            // 3단계: 감사 로그 생성
-            log.info("=== 3단계: 감사 로그 생성 ===");
-            createBulkPaymentAuditLog(transactionId, memberIds, amount, reason, "SUCCESS", results);
-            
-                    log.info("=== 전체 트랜잭션 TS 지급 완료 ===");
-        return new BulkPaymentResult(true, "모든 TS 지급 처리 완료", results);
+            log.info("=== 전체 트랜잭션 TS 지급 완료 ===");
+            return new BulkPaymentResult(true, "모든 TS 지급 처리 완료", results);
             
         } catch (Exception e) {
             // 전체 롤백
             log.error("=== 전체 트랜잭션 롤백 ===");
             log.error("실패 원인: {}", e.getMessage());
-            
-            // 실패 감사 로그 생성
-            createBulkPaymentAuditLog(transactionId, memberIds, amount, reason, "FAILED", results);
-            
+
             throw new RuntimeException("TS 지급 처리 실패: " + e.getMessage(), e);
         }
     }
@@ -509,10 +253,14 @@ public class AjgMemberAssetDetailsService {
      * 모든 회원이 성공해야만 커밋, 하나라도 실패하면 전체 롤백
      */
     @Transactional
-    public BulkPaymentResult processBulkCollectionWithFullTransaction(List<Map<String, Object>> members, Integer amount, String reason) {
+    public BulkPaymentResult processBulkCollectionWithFullTransaction(
+            List<MemberAssetTransactionRequest.MemberTarget> members,
+            Integer amount,
+            String reason,
+            String adminUserId) {
         String transactionId = UUID.randomUUID().toString();
         List<PaymentResult> results = new ArrayList<>();
-        List<String> memberIds = new ArrayList<>();
+        List<String> userIds = new ArrayList<>();
         
         log.info("=== 전체 트랜잭션 TS 회수 시작 ===");
         log.info("트랜잭션 ID: {}", transactionId);
@@ -521,94 +269,34 @@ public class AjgMemberAssetDetailsService {
         log.info("사유: {}", reason);
         
         try {
-            // 1단계: 모든 회원 검증
-            System.out.println("=== 1단계: 회원 검증 시작 ===");
-            for (Map<String, Object> member : members) {
-                String memberId = (String) member.get("memberId");
-                memberIds.add(memberId);
-                
-                // 회원 존재 여부 확인 (user_index로 조회)
-                Optional<UserTesseris> memberOpt = ajgMemberAssetDetailsRepository.findByUserIndex(Integer.parseInt(memberId));
-                if (!memberOpt.isPresent()) {
-                    String errorMsg = "회원을 찾을 수 없습니다: " + memberId;
-                    System.err.println(errorMsg);
-                    throw new RuntimeException(errorMsg);
-                }
-                
-                System.out.println("회원 검증 완료: " + memberId);
-            }
-            
-            // 2단계: 모든 회원 처리
-            log.info("=== 2단계: TS 회수 처리 시작 ===");
-            for (Map<String, Object> member : members) {
-                String memberId = (String) member.get("memberId");
-                Integer currentCmHeld = (Integer) member.get("currentCmHeld");
-                
-                log.info("회원 처리 시작: {}", memberId);
-                
-                // 개별 회원 처리
-                boolean result = processCollection(memberId, amount, reason, currentCmHeld);
+            log.info("=== TS 회수 처리 시작 ===");
+            for (MemberAssetTransactionRequest.MemberTarget member : members) {
+                String userId = member.getUserId();
+                userIds.add(userId);
+
+                log.info("회원 처리 시작: {}", userId);
+
+                boolean result = processCollection(userId, amount, reason, adminUserId);
                 
                 if (result) {
-                    results.add(new PaymentResult(memberId, true, "처리 완료"));
-                    log.info("회원 처리 성공: {}", memberId);
+                    results.add(new PaymentResult(userId, true, "처리 완료"));
+                    log.info("회원 처리 성공: {}", userId);
                 } else {
-                    String errorMsg = "회원 처리 실패: " + memberId;
+                    String errorMsg = "회원 처리 실패: " + userId;
                     log.error(errorMsg);
                     throw new RuntimeException(errorMsg);
                 }
             }
             
-            // 3단계: 감사 로그 생성
-            log.info("=== 3단계: 감사 로그 생성 ===");
-            createBulkCollectionAuditLog(transactionId, memberIds, amount, reason, "SUCCESS", results);
-            
-                    log.info("=== 전체 트랜잭션 TS 회수 완료 ===");
-        return new BulkPaymentResult(true, "모든 TS 회수 처리 완료", results);
+            log.info("=== 전체 트랜잭션 TS 회수 완료 ===");
+            return new BulkPaymentResult(true, "모든 TS 회수 처리 완료", results);
             
         } catch (Exception e) {
             // 전체 롤백
             log.error("=== 전체 트랜잭션 롤백 ===");
             log.error("실패 원인: {}", e.getMessage());
-            
-            // 실패 감사 로그 생성
-            createBulkCollectionAuditLog(transactionId, memberIds, amount, reason, "FAILED", results);
-            
+
             throw new RuntimeException("TS 회수 처리 실패: " + e.getMessage(), e);
-        }
-    }
-    
-    /**
-     * 다중 지급 감사 로그 생성
-     */
-    private void createBulkPaymentAuditLog(String transactionId, List<String> memberIds, Integer amount, String reason, String status, List<PaymentResult> results) {
-        try {
-            log.info("다중 지급 감사 로그 생성: {}", transactionId);
-            log.info("상태: {}", status);
-            log.info("처리된 회원 수: {}", results.size());
-            
-            // 감사 로그 테이블에 저장 (실제 구현 시)
-            // bulkPaymentAuditLogRepository.save(new BulkPaymentAuditLog(transactionId, memberIds, amount, reason, status, results));
-            
-        } catch (Exception e) {
-            log.error("감사 로그 생성 실패: {}", e.getMessage());
-        }
-    }
-    
-    /**
-     * 다중 회수 감사 로그 생성
-     */
-    private void createBulkCollectionAuditLog(String transactionId, List<String> memberIds, Integer amount, String reason, String status, List<PaymentResult> results) {
-        try {
-            log.info("다중 회수 감사 로그 생성: {}", transactionId);
-            log.info("상태: {}", status);
-            log.info("처리된 회원 수: {}", results.size());
-            
-            // 감사 로그 테이블에 저장 (실제 구현 시)
-            // bulkCollectionAuditLogRepository.save(new BulkCollectionAuditLog(transactionId, memberIds, amount, reason, status, results));
-            
-        } catch (Exception e) {
-            log.error("감사 로그 생성 실패: {}", e.getMessage());
         }
     }
     
@@ -616,18 +304,18 @@ public class AjgMemberAssetDetailsService {
      * 개별 회원 처리 결과
      */
     public static class PaymentResult {
-        private String memberId;
+        private String userId;
         private boolean success;
         private String message;
         
-        public PaymentResult(String memberId, boolean success, String message) {
-            this.memberId = memberId;
+        public PaymentResult(String userId, boolean success, String message) {
+            this.userId = userId;
             this.success = success;
             this.message = message;
         }
         
         // Getters
-        public String getMemberId() { return memberId; }
+        public String getUserId() { return userId; }
         public boolean isSuccess() { return success; }
         public String getMessage() { return message; }
     }

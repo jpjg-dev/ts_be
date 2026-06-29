@@ -2,12 +2,15 @@ package com.jakdang.labs.api.jihun.memberassetdetails.controller;
 
 import com.jakdang.labs.api.jihun.memberassetdetails.dto.MemberAssetDetailsResponseDto;
 import com.jakdang.labs.api.jihun.memberassetdetails.dto.MemberAssetDetailsSearchDto;
+import com.jakdang.labs.api.jihun.memberassetdetails.dto.MemberAssetTransactionRequest;
 import com.jakdang.labs.api.jihun.memberassetdetails.service.AjgMemberAssetDetailsService;
+import com.jakdang.labs.api.auth.dto.CustomUserDetails;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -84,68 +87,46 @@ public class AjgMemberAssetDetailsController {
     }
     
     @PostMapping("/payment")
-    public ResponseEntity<Map<String, Object>> processPayment(@RequestBody Map<String, Object> paymentRequest) {
+    public ResponseEntity<Map<String, Object>> processPayment(
+            @RequestBody MemberAssetTransactionRequest paymentRequest,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
         try {
             log.info("paymentRequest: {}", paymentRequest);
-            @SuppressWarnings("unchecked")
-            List<Map<String, Object>> members = (List<Map<String, Object>>) paymentRequest.get("members");
-            Integer amount = (Integer) paymentRequest.get("amount");
-            String reason = (String) paymentRequest.get("reason");
-            String type = paymentRequest.get("type") != null ? paymentRequest.get("type").toString() : null;
+            List<MemberAssetTransactionRequest.MemberTarget> members = paymentRequest.getMembers();
+            Integer amount = paymentRequest.getAmount();
+            String reason = paymentRequest.getReason();
 
-            // amount null 체크
             if (amount == null) {
                 return ResponseEntity.badRequest().body(Map.of("success", false, "message", "지급 금액(amount)이 필요합니다."));
             }
-            
-            // 단일 처리 호환성을 위한 처리
-            if (members == null) {
-                // 기존 단일 처리 방식 지원
-                Object memberIdObj = paymentRequest.get("memberId");
-                String memberId = memberIdObj != null ? memberIdObj.toString() : null;
-            Integer currentCmHeld = (Integer) paymentRequest.get("currentCmHeld");
-            
-                if (memberId == null || memberId.trim().isEmpty()) {
-                    return ResponseEntity.badRequest().body(Map.of("success", false, "message", "회원 ID가 필요합니다."));
-                }
-                
-                // 단일 회원을 배열로 변환
-                members = List.of(Map.of(
-                    "memberId", memberId,
-                    "currentCmHeld", currentCmHeld != null ? currentCmHeld : 0
-                ));
-            }
-            
-            // 안전장치: 회수 요청이 지급 엔드포인트로 들어온 경우에도 올바른 로직으로 라우팅
-            if ((type != null && type.equals("cm-collection")) || amount < 0) {
-                int collectionAmount = Math.abs(amount);
-                AjgMemberAssetDetailsService.BulkPaymentResult result = ajgMemberAssetDetailsService.processBulkCollectionWithFullTransaction(members, collectionAmount, reason);
-                if (result.isOverallSuccess()) {
-                    return ResponseEntity.ok(Map.of(
-                        "success", true,
-                        "message", result.getMessage(),
-                        "totalCount", result.getTotalCount(),
-                        "successCount", result.getSuccessCount(),
-                        "failureCount", result.getFailureCount(),
-                        "results", result.getResults()
-                    ));
-                } else {
-                    return ResponseEntity.badRequest().body(Map.of(
-                        "success", false,
-                        "message", result.getMessage(),
-                        "totalCount", result.getTotalCount(),
-                        "successCount", result.getSuccessCount(),
-                        "failureCount", result.getFailureCount(),
-                        "results", result.getResults()
-                    ));
-                }
+
+            if (amount <= 0) {
+                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "지급 금액(amount)은 0보다 커야 합니다."));
             }
 
             if (members == null || members.isEmpty()) {
                 return ResponseEntity.badRequest().body(Map.of("success", false, "message", "처리할 회원 목록이 필요합니다."));
             }
+
+            boolean hasInvalidUser = members.stream()
+                .anyMatch(member -> member.getUserId() == null || member.getUserId().trim().isEmpty());
+            if (hasInvalidUser) {
+                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "회원 UUID(userId)가 비어 있는 요청이 있습니다."));
+            }
+
+            if (userDetails == null || userDetails.getUserId() == null || userDetails.getUserId().trim().isEmpty()) {
+                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "로그인 사용자 정보를 확인할 수 없습니다."));
+            }
             
-            AjgMemberAssetDetailsService.BulkPaymentResult result = ajgMemberAssetDetailsService.processBulkPaymentWithFullTransaction(members, amount, reason);
+            AjgMemberAssetDetailsService.BulkPaymentResult result =
+                ajgMemberAssetDetailsService.processBulkPaymentWithFullTransaction(
+                    members,
+                    amount,
+                    reason,
+                    userDetails.getUserId(),
+                    idempotencyKey
+                );
             
             if (result.isOverallSuccess()) {
                 return ResponseEntity.ok(Map.of(
@@ -172,41 +153,39 @@ public class AjgMemberAssetDetailsController {
     }
     
     @PostMapping("/collection")
-    public ResponseEntity<Map<String, Object>> processCollection(@RequestBody Map<String, Object> collectionRequest) {
+    public ResponseEntity<Map<String, Object>> processCollection(
+            @RequestBody MemberAssetTransactionRequest collectionRequest,
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
         try {
-            @SuppressWarnings("unchecked")
-            List<Map<String, Object>> members = (List<Map<String, Object>>) collectionRequest.get("members");
-            Integer amount = (Integer) collectionRequest.get("amount");
-            String reason = (String) collectionRequest.get("reason");
+            log.info("collectionRequest: {}", collectionRequest);
+            List<MemberAssetTransactionRequest.MemberTarget> members = collectionRequest.getMembers();
+            Integer amount = collectionRequest.getAmount();
+            String reason = collectionRequest.getReason();
 
-            // amount null 체크
             if (amount == null) {
                 return ResponseEntity.badRequest().body(Map.of("success", false, "message", "회수 금액(amount)이 필요합니다."));
             }
-            
-            // 단일 처리 호환성을 위한 처리
-            if (members == null) {
-                // 기존 단일 처리 방식 지원
-                Object memberIdObj = collectionRequest.get("memberId");
-                String memberId = memberIdObj != null ? memberIdObj.toString() : null;
-            Integer currentCmHeld = (Integer) collectionRequest.get("currentCmHeld");
-            
-                if (memberId == null || memberId.trim().isEmpty()) {
-                    return ResponseEntity.badRequest().body(Map.of("success", false, "message", "회원 ID가 필요합니다."));
-                }
-                
-                // 단일 회원을 배열로 변환
-                members = List.of(Map.of(
-                    "memberId", memberId,
-                    "currentCmHeld", currentCmHeld != null ? currentCmHeld : 0
-                ));
+
+            if (amount <= 0) {
+                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "회수 금액(amount)은 0보다 커야 합니다."));
             }
-            
+
             if (members == null || members.isEmpty()) {
                 return ResponseEntity.badRequest().body(Map.of("success", false, "message", "처리할 회원 목록이 필요합니다."));
             }
-            
-            AjgMemberAssetDetailsService.BulkPaymentResult result = ajgMemberAssetDetailsService.processBulkCollectionWithFullTransaction(members, amount, reason);
+
+            boolean hasInvalidUser = members.stream()
+                .anyMatch(member -> member.getUserId() == null || member.getUserId().trim().isEmpty());
+            if (hasInvalidUser) {
+                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "회원 UUID(userId)가 비어 있는 요청이 있습니다."));
+            }
+
+            if (userDetails == null || userDetails.getUserId() == null || userDetails.getUserId().trim().isEmpty()) {
+                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "로그인 사용자 정보를 확인할 수 없습니다."));
+            }
+
+            AjgMemberAssetDetailsService.BulkPaymentResult result =
+                ajgMemberAssetDetailsService.processBulkCollectionWithFullTransaction(members, amount, reason, userDetails.getUserId());
             
             if (result.isOverallSuccess()) {
                 return ResponseEntity.ok(Map.of(

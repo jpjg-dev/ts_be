@@ -63,6 +63,9 @@ public class UserCmLog {
     @Column(name = "user_cm_log_reason", length = 90)
     private String userCmLogReason;
 
+    @Column(name = "payment_idempotency_key", length = 100)
+    private String paymentIdempotencyKey;
+
     @Column(name = "user_cm_log_create_time")
     private LocalDateTime userCmLogCreateTime;
 

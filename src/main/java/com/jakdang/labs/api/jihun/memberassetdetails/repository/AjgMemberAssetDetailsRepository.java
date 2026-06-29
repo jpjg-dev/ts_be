@@ -1,18 +1,12 @@
 package com.jakdang.labs.api.jihun.memberassetdetails.repository;
 
-import com.jakdang.labs.entity.UserCmLog;
-import com.jakdang.labs.entity.UserCmLogPayment;
-import com.jakdang.labs.entity.UserCmLogTransactionType;
-import com.jakdang.labs.entity.UserCmLogValueType;
 import com.jakdang.labs.entity.UserTesseris;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -81,56 +75,4 @@ public interface AjgMemberAssetDetailsRepository extends JpaRepository<UserTesse
         ORDER BY user_role_index
         """, nativeQuery = true)
     List<Object[]> findUserRoles();
-    
-    @Query(value = """
-        INSERT INTO user_cm (user_cm_index, user_cm_deposit, user_cm_withdrawal, user_cmp_deposit, user_cmp_withdrawal, user_cash_deposit, user_cash_withdrawal)
-        SELECT user_index, :amount, 0, 0, 0, 0, 0
-        FROM user_tesseris 
-        WHERE users_id = :userId
-        AND NOT EXISTS (
-            SELECT 1 FROM user_cm WHERE user_cm_index = (
-                SELECT user_index FROM user_tesseris WHERE users_id = :userId
-            )
-        )
-        """, nativeQuery = true)
-    @Modifying
-    @Transactional
-    int insertCmDeposit(@Param("userId") String userId, @Param("amount") Integer amount);
-    
-    @Query(value = """
-        UPDATE user_cm 
-        SET user_cm_deposit = COALESCE(user_cm_deposit, 0) + :amount
-        WHERE user_cm_index = (
-            SELECT user_index FROM user_tesseris WHERE users_id = :userId
-        )
-        """, nativeQuery = true)
-    @Modifying
-    @Transactional
-    int updateCmDeposit(@Param("userId") String userId, @Param("amount") Integer amount);
-    
-    @Query(value = """
-        INSERT INTO user_cm (user_cm_index, user_cm_deposit, user_cm_withdrawal, user_cmp_deposit, user_cmp_withdrawal, user_cash_deposit, user_cash_withdrawal)
-        SELECT user_index, 0, :amount, 0, 0, 0, 0
-        FROM user_tesseris 
-        WHERE users_id = :userId
-        AND NOT EXISTS (
-            SELECT 1 FROM user_cm WHERE user_cm_index = (
-                SELECT user_index FROM user_tesseris WHERE users_id = :userId
-            )
-        )
-        """, nativeQuery = true)
-    @Modifying
-    @Transactional
-    int insertCmWithdrawal(@Param("userId") String userId, @Param("amount") Integer amount);
-    
-    @Query(value = """
-        UPDATE user_cm 
-        SET user_cm_withdrawal = COALESCE(user_cm_withdrawal, 0) + :amount
-        WHERE user_cm_index = (
-            SELECT user_index FROM user_tesseris WHERE users_id = :userId
-        )
-        """, nativeQuery = true)
-    @Modifying
-    @Transactional
-    int updateCmWithdrawal(@Param("userId") String userId, @Param("amount") Integer amount);
 } 
