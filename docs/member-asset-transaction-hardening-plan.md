@@ -29,6 +29,28 @@ Tesseris ERP의 회원 자산/거래 기능을 이력서에 쓸 수 있는 수�
 
 JMeter는 GUI로 시나리오를 만들고, 부하 실행은 CLI(non-GUI)로 수행한다. Apache JMeter 공식 문서도 부하 테스트는 GUI가 아니라 CLI 모드를 사용하라고 안내한다.
 
+## Current Status (2026-06-30)
+
+완료:
+
+- 지급 lost update 재현 및 개선 완료.
+- 회수 lost update 재현 및 개선 완료.
+- 지급/회수 요청 구조를 `members[]`, `amount`, `reason` 기반으로 통합.
+- 지급/회수 잔액 변경을 원자적 UPDATE로 변경.
+- 지급 중복 요청 1차 개선 완료: 같은 `Idempotency-Key` 재전송 시 1회만 반영.
+- 멱등성 2차 개선 완료: 별도 멱등성 테이블, 요청 내용 검증값, `PROCESSING/SUCCEEDED`, TTL 24시간 적용.
+- 같은 key로 다른 금액을 재사용하는 요청은 HTTP 409로 차단됨을 API/DB로 검증.
+- 잔액 UPDATE 이후 실패 시 잔액/로그가 함께 롤백되는지 검증.
+- 회원 자산 검색 count 병목 개선 완료: 1M JMeter 기준 avg 4,887.74ms -> 21.56ms, p95 6,951ms -> 29ms.
+
+남음:
+
+- `api/jihun/common` 엑셀 다운로드 대용량 조회 안정화.
+- `ExcelDownloadRepository.java`에 남은 계산식 변경분 검토.
+- 거래 내역 조회(`memberaccount`) N+1은 아직 개선 항목으로 확정하지 않았고, 쿼리 카운트로 먼저 확인해야 한다.
+
+현재 evidence 색인은 `docs/evidence/README.md`를 기준으로 한다.
+
 ## Evidence To Collect First
 
 개선 전 반드시 남길 것:
@@ -145,6 +167,13 @@ result=lost update reproduced / not reproduced
 
 #### 1. 구조 리팩토링 (SOLID)
 
+상태: 부분 적용.
+
+- 실제 적용은 대규모 전략 패턴 분리까지 가지 않고, 기존 서비스 안에서 요청 구조와 쿼리 경로를 정리하는 방식으로 진행했다.
+- 단건/다건 분기는 제거하고 `members` 배열 하나로 통합했다.
+- 원자적 UPDATE, 로그 INSERT, 멱등성 선점 흐름을 우선 적용했다.
+- 별도 `AssetTransaction` 전략 분리는 후속 리팩토링 후보로 남긴다.
+
 - 지급/회수를 전략으로 분리: `interface AssetTransaction { TxResult applyOne(memberId, amount, reason, idempotencyKey); }`
   - `PointCredit`(지급), `PointDebit`(회수, 잔액 가드 포함). 각각 `@Service` + `@Transactional applyOne`.
 - 공유 로직은 추출해 주입(중복 방지): `PointBalanceRepository`(atomic update), `TransactionLogService`(로그 + 멱등).
@@ -153,6 +182,12 @@ result=lost update reproduced / not reproduced
 - single/bulk 메서드 통합: 입력은 항상 리스트(1명 = size 1). 기존 6개 중복 메서드 제거.
 
 #### 2. 트랜잭션 경계 = 회원별 개별 트랜잭션 + 결과 리스트
+
+상태: 계획 수정.
+
+- 현재 구현은 bulk 요청 전체가 하나의 트랜잭션 경계 안에서 처리된다.
+- 부분 쓰기 검증에서는 잔액 UPDATE와 거래 로그가 함께 롤백됨을 확인했다.
+- 회원별 독립 트랜잭션은 일부 회원 실패 시 나머지를 계속 처리해야 할 요구가 생기면 후속 개선으로 검토한다.
 
 - 오케스트레이터(`@Transactional` 아님)가 회원 루프, 각 회원 `applyOne` 호출.
 - `applyOne`은 별도 빈이라 프록시 적용 → **개별 tx**. 실패 시 throw → 그 회원만 롤백. (self-invocation 문제 소멸)
@@ -182,6 +217,14 @@ WHERE user_cm_index = :userIndex
 
 #### 4. 멱등성
 
+상태: 완료.
+
+- 1차: `user_cm_log.payment_idempotency_key` + unique index로 같은 key 중복 지급을 1회만 반영하도록 개선.
+- 2차: `asset_transaction_idempotency` 테이블로 요청 단위 멱등성을 선점하고, 요청 내용 검증값과 TTL 24시간을 저장.
+- 같은 key + 같은 요청 내용은 재시도로 처리한다.
+- 같은 key + 다른 금액/회원/사유는 HTTP 409로 차단한다.
+- 클라이언트는 새 사용자 지급/회수 액션마다 새 `Idempotency-Key`를 발급해야 한다.
+
 - `user_cm_log`에 `payment_idempotency_key VARCHAR(100)` + UNIQUE.
 - 키는 HTTP header `Idempotency-Key`로 받는다.
 - 지급/회수는 각각 독립 멱등성으로 본다. 지급 1차 구현은 `user_cm_log_payment_index=1` 기준.
@@ -200,6 +243,13 @@ WHERE user_cm_index = :userIndex
 
 #### 6. 검색 쿼리 / 인덱스 개선
 
+상태: 완료.
+
+- 1M 데이터 기준 회원 자산 검색 count 병목을 JMeter로 before/after 측정했다.
+- 목록 조회와 count를 분리하고, QueryDSL 동적 count로 검색어가 없을 때 불필요한 `users` 조인을 생략했다.
+- role index 적용 후 count/deep page 쿼리도 개선했다.
+- `%keyword%` 검색은 의도적으로 유지했고, 선행 와일드카드 특성상 일반 B-Tree 인덱스 기대 대상에서 제외했다.
+
 1. EXPLAIN으로 실제 병목 확인
 2. 날짜/거래유형/회원 FK 조건부터 인덱스 검토
 3. `LIKE '%keyword%'`는 인덱스 기대하지 않는다
@@ -208,10 +258,22 @@ WHERE user_cm_index = :userIndex
 
 #### 7. N+1 / fetch join
 
+상태: 미확정.
+
+- 회원 자산 검색은 단일 native 쿼리 중심이라 N+1 대상이 아니다.
+- 거래 내역 조회(`memberaccount`)는 아직 쿼리 카운트로 N+1을 확정하지 않았다.
+- 다음 단계에서 실제 호출 로그/쿼리 수를 보고 DTO projection, fetch join, Map 재사용 중 선택한다.
+
 - 회원 자산 검색은 단일 native 쿼리 → N+1 아님.
 - 거래 내역 조회(`memberaccount`)에서 엔티티 연관 지연로딩 N+1 위치를 쿼리 카운트로 확정 후 fetch join 적용.
 
 #### 8. 엑셀 조회 안정화
+
+상태: 남은 작업.
+
+- 현재 작업트리에 `ExcelDownloadRepository.java` 변경분이 남아 있다.
+- 먼저 이 변경이 의도된 계산식 수정인지 확인한다.
+- 이후 대용량 조회 before를 측정하고, 페이지 단위 조회/streaming/SXSSF/비동기 생성 여부를 결정한다.
 
 - API 기준 대용량 조회 병목만 1차 확인. 전체 XLSX 생성은 후순위.
 - 페이지 단위 유지, size 상한, 비동기 파일 생성은 별도 단계로 분리.
@@ -244,12 +306,12 @@ WHERE user_cm_index = :userIndex
 ```text
 - 기존 회원 자산 지급/회수 로직의 동시 요청 lost update 위험을 JMeter로 재현하고, 원자적 UPDATE 기반 누적 처리로 개선해 최종 잔액 불일치 0 확인
 - 회수도 원자적 UPDATE 기반 누적 처리로 바꿔 동시 회수 시 성공 응답/로그/잔액 반영 수 일치 확인
-- 멱등 키(UNIQUE) 기반 중복 요청 방지를 적용해 재시도/중복 전송 시 이중 반영 0 확인
-- 잔액 변경과 거래 로그 저장을 단일 트랜잭션으로 정리하고 self-invocation으로 무력화되던 트랜잭션 경계를 바로잡아 부분 쓰기 0 확인
-- 회원 자산/거래 검색 쿼리를 MySQL EXPLAIN 기반으로 분석하고 인덱스/검색 조건/fetch join을 조정해 조회 병목 및 N+1 개선
+- Idempotency-Key, 요청 내용 검증값, TTL 기반 멱등 설계를 적용해 같은 key 중복 지급은 1회만 반영하고, 같은 key의 다른 요청 재사용은 HTTP 409로 차단
+- 잔액 변경과 거래 로그 저장을 단일 트랜잭션으로 묶어 잔액 UPDATE 이후 예외 발생 시 부분 쓰기 0 확인
+- 회원 자산 검색 count 병목을 QueryDSL 동적 count와 인덱스 적용으로 개선해 1M JMeter 기준 avg 4,887.74ms -> 21.56ms, p95 6,951ms -> 29ms 확인
 ```
 
-수치가 나오기 전에는 위 문장을 이력서에 쓰지 않는다.
+위 문장 중 엑셀 다운로드와 거래 내역 N+1은 아직 검증 전이므로 이력서에 포함하지 않는다.
 
 ## Official References
 

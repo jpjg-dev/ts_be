@@ -322,7 +322,7 @@ PROCESSING 상태가 오래 남으면 장애/중단으로 보고 별도 확인 �
 
 - 1차 구현은 `user_cm_log` unique로 더블클릭 방지까지 달성했다.
 - 2차 고도화로 별도 idempotency 테이블 + fingerprint + TTL을 적용했다.
-- API 실측 증거는 별도 evidence 폴더로 남겨야 한다.
+- API 실측 증거는 별도 evidence 폴더로 남겼다.
 
 ## Why This Matters
 
@@ -342,21 +342,22 @@ PROCESSING 상태가 오래 남으면 장애/중단으로 보고 별도 확인 �
 
 ```text
 관리자 회원 자산 지급/회수 API에 Idempotency-Key 기반 중복 요청 방지를 적용하고,
-요청 fingerprint와 TTL 정책을 설계해 동일 요청 재시도는 안전하게 무시하고
+요청 내용 검증값과 TTL 정책을 설계해 동일 요청 재시도는 안전하게 무시하고
 동일 key의 다른 요청은 충돌로 차단하도록 개선했다.
 ```
 
 주의:
 
-- 위 문장은 fingerprint/TTL 구현과 before/after 검증이 끝난 뒤 사용한다.
-- 현재 완료된 근거만 사용할 경우에는 "Idempotency-Key 기반 중복 지급 방지" 수준으로 표현한다.
+- 위 문장은 요청 내용 검증값/TTL 구현과 API 검증이 끝났으므로 사용할 수 있다.
+- 다만 실제 현금 결제가 아니므로 "중복 결제"가 아니라 "내부 포인트 중복 지급/회수"로 표현한다.
 
 구현 상태:
 
 ```text
 code: implemented
 compile/test: ./gradlew.bat test passed
-api evidence: pending
+api evidence: docs/evidence/2026-06-30-idempotency-fingerprint-after/summary.md
+result: same key + different amount returned HTTP 409, balance/log unchanged after first request
 ```
 
 ## References
