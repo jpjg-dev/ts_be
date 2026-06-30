@@ -1,7 +1,6 @@
 package com.jakdang.labs.api.jihun.memberassetdetails.repository;
 
 import com.jakdang.labs.entity.UserTesseris;
-import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -29,10 +28,10 @@ public interface AjgMemberAssetDetailsRepository extends JpaRepository<UserTesse
             us.email as userEmail,
             r.user_role_kor_nm as userRoleKorNm,
             s.store_name as storeName,
-            (c.user_cm_deposit - c.user_cm_withdrawal) as userCmCurrent,
-            (c.user_cmp_deposit - c.user_cmp_withdrawal) as userCmpCurrent,
-            (c.user_cash_deposit - c.user_cash_withdrawal) as userCashCurrent,
-            us.created_at as userCreateTime,
+            (c.user_cm_deposit + c.user_cm_withdrawal) as userCmCurrent,
+            (c.user_cmp_deposit + c.user_cmp_withdrawal) as userCmpCurrent,
+            (c.user_cash_deposit + c.user_cash_withdrawal) as userCashCurrent,
+            us.createdAt as userCreateTime,
             t4.user_bank_name as userBankName,
             u.user_bank_number as userBankNumber,
             u.user_bank_holder as userBankHolder,
@@ -59,7 +58,7 @@ public interface AjgMemberAssetDetailsRepository extends JpaRepository<UserTesse
         AND (:userPhone IS NULL OR us.phone LIKE CONCAT('%', :userPhone, '%'))
         AND (:userRoleIndex IS NULL OR u.user_role_index = :userRoleIndex)
         """, nativeQuery = true)
-    Page<Object[]> findMemberAssetDetails(
+    List<Object[]> findMemberAssetDetails(
         @Param("userEmail") String userEmail,
         @Param("userName") String userName,
         @Param("userPhone") String userPhone,

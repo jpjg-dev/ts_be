@@ -3,6 +3,7 @@ package com.jakdang.labs.api.jihun.memberassetdetails.service;
 import com.jakdang.labs.api.jihun.memberassetdetails.dto.MemberAssetDetailsResponseDto;
 import com.jakdang.labs.api.jihun.memberassetdetails.dto.MemberAssetDetailsSearchDto;
 import com.jakdang.labs.api.jihun.memberassetdetails.dto.MemberAssetTransactionRequest;
+import com.jakdang.labs.api.jihun.memberassetdetails.repository.AjgMemberAssetDetailsCountRepository;
 import com.jakdang.labs.api.jihun.memberassetdetails.repository.AjgMemberAssetDetailsRepository;
 import com.jakdang.labs.api.jihun.memberassetdetails.repository.AjgUserCmLogRepository;
 import com.jakdang.labs.api.jihun.memberassetdetails.repository.AjgUserCmRepository;
@@ -28,6 +29,7 @@ import java.util.UUID;
 public class AjgMemberAssetDetailsService {
     
     private final AjgMemberAssetDetailsRepository ajgMemberAssetDetailsRepository;
+    private final AjgMemberAssetDetailsCountRepository ajgMemberAssetDetailsCountRepository;
     private final AjgUserCmLogRepository userCmLogRepository;
     private final AjgUserCmRepository userCmRepository;
     
@@ -35,35 +37,51 @@ public class AjgMemberAssetDetailsService {
         // 요청된 크기 우선 사용, 기본값 25
         int page = searchDto.getPage() != null ? searchDto.getPage() : 0;
         int size = searchDto.getSize() != null && searchDto.getSize() > 0 ? searchDto.getSize() : 25;
-        
+        String userEmail = normalizeSearchKeyword(searchDto.getUserEmail());
+        String userName = normalizeSearchKeyword(searchDto.getUserName());
+        String userPhone = normalizeSearchKeyword(searchDto.getUserPhone());
+        Integer userRoleIndex = searchDto.getUserRoleIndex();
         Pageable pageable = PageRequest.of(page, size);
         
         // 검색 파라미터 로깅
         log.info("=== 검색 파라미터 디버깅 ===");
-        log.info("userEmail: {}", searchDto.getUserEmail());
-        log.info("userName: {}", searchDto.getUserName());
-        log.info("userPhone: {}", searchDto.getUserPhone());
-        log.info("userRoleIndex: {}", searchDto.getUserRoleIndex());
+        log.info("userEmail: {}", userEmail);
+        log.info("userName: {}", userName);
+        log.info("userPhone: {}", userPhone);
+        log.info("userRoleIndex: {}", userRoleIndex);
         log.info("==========================");
         
-        Page<Object[]> results = ajgMemberAssetDetailsRepository.findMemberAssetDetails(
-            searchDto.getUserEmail(),
-            searchDto.getUserName(),
-            searchDto.getUserPhone(),
-            searchDto.getUserRoleIndex(),
+        List<Object[]> results = ajgMemberAssetDetailsRepository.findMemberAssetDetails(
+            userEmail,
+            userName,
+            userPhone,
+            userRoleIndex,
             pageable
+        );
+        long totalCount = ajgMemberAssetDetailsCountRepository.countMemberAssetDetails(
+            userEmail,
+            userName,
+            userPhone,
+            userRoleIndex
         );
         
         // Object[]를 DTO로 변환
-        List<MemberAssetDetailsResponseDto> dtos = results.getContent().stream()
+        List<MemberAssetDetailsResponseDto> dtos = results.stream()
             .map(this::mapToDto)
             .collect(Collectors.toList());
         
         return new org.springframework.data.domain.PageImpl<>(
             dtos, 
             pageable, 
-            results.getTotalElements()
+            totalCount
         );
+    }
+
+    private String normalizeSearchKeyword(String value) {
+        if (value == null || value.trim().isEmpty()) {
+            return null;
+        }
+        return value.trim();
     }
     
     private MemberAssetDetailsResponseDto mapToDto(Object[] row) {

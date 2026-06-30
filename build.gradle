@@ -114,25 +114,11 @@ dependencies {
 tasks.named('test') {
     useJUnitPlatform()
 }
-tasks.withType(JavaCompile) {
-    options.compilerArgs << "-parameters"
-}
-// QueryDSL 설정 수정
-def querydslDir = "$buildDir/generated/querydsl"
 
-// JavaCompile 작업 설정을 하나로 통합
 tasks.withType(JavaCompile) {
     options.encoding = 'UTF-8'
     options.compilerArgs += ["-parameters"]
-    options.annotationProcessorGeneratedSourcesDirectory = file(querydslDir)
-    options.generatedSourceOutputDirectory = file(querydslDir)
 }
-
-sourceSets {
-    main.java.srcDir querydslDir
-}
-
-// clean 태스크 실행 시 QClass 삭제
-clean {
-    delete file(querydslDir)
-}
+// Q클래스는 build/generated/sources/annotationProcessor/java/main 으로 자동 생성·컴파일됨.
+// (Gradle 기본 apt 출력 → 컴파일 클래스패스 자동 포함, IntelliJ가 Generated Root 자동 인식)
+// 별도 srcDir/clean 불필요 — clean 시 build/ 통째로 삭제됨.
