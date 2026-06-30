@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.data.domain.Page;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -147,6 +148,8 @@ public class AjgMemberAssetDetailsController {
                     "results", result.getResults()
                 ));
             }
+        } catch (AjgMemberAssetDetailsService.IdempotencyConflictException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false, "message", e.getMessage()));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", "처리 중 오류가 발생했습니다: " + e.getMessage()));
         }
@@ -155,6 +158,7 @@ public class AjgMemberAssetDetailsController {
     @PostMapping("/collection")
     public ResponseEntity<Map<String, Object>> processCollection(
             @RequestBody MemberAssetTransactionRequest collectionRequest,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @AuthenticationPrincipal CustomUserDetails userDetails) {
         try {
             log.info("collectionRequest: {}", collectionRequest);
@@ -185,7 +189,7 @@ public class AjgMemberAssetDetailsController {
             }
 
             AjgMemberAssetDetailsService.BulkPaymentResult result =
-                ajgMemberAssetDetailsService.processBulkCollectionWithFullTransaction(members, amount, reason, userDetails.getUserId());
+                ajgMemberAssetDetailsService.processBulkCollectionWithFullTransaction(members, amount, reason, userDetails.getUserId(), idempotencyKey);
             
             if (result.isOverallSuccess()) {
                 return ResponseEntity.ok(Map.of(
@@ -206,6 +210,8 @@ public class AjgMemberAssetDetailsController {
                     "results", result.getResults()
                 ));
             }
+        } catch (AjgMemberAssetDetailsService.IdempotencyConflictException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false, "message", e.getMessage()));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", "처리 중 오류가 발생했습니다: " + e.getMessage()));
         }

@@ -439,6 +439,39 @@ key_count: 1
 - `docs/evidence/idempotency-before/summary.md`
 - `docs/evidence/2026-06-29-idempotency-payment-after/summary.md`
 
+### 2026-06-30: 멱등성 2차 설계 검토
+
+내 입력:
+
+- 기존 멱등성 검증 조건은 `같은 키 중복 지급`, `다른 키 재지급`, `같은 키 지급 후 회수`였다.
+- 같은 `Idempotency-Key`라도 금액, 사유, 회원 목록이 달라지면 같은 요청이 아니라 다른 요청으로 봐야 한다고 판단.
+- 멱등 TTL도 필요하며, 외부 결제 기준을 그대로 따를지 내부 포인트 지급/회수 도메인에 맞출지 검토 요청.
+
+AI 출력:
+
+- 현재 1차 구현은 더블클릭/재시도 방지는 만족하지만, 같은 key의 다른 payload 재사용까지 막지는 못한다고 분석.
+- 문제의 핵심은 `Idempotency-Key`만 저장하고 기존 요청과 현재 요청의 payload 일치 여부를 검증하지 않는 점이라고 정리.
+- `request_fingerprint`를 만들어 `operationType`, `amount`, `reason`, `members`, `adminUserId`를 정규화한 뒤 hash로 저장하는 방식을 제안.
+- 멱등 테이블은 감사 로그가 아니라 중복 요청 제어용이므로 TTL이 필요하고, 내부 관리자 지급/회수 기준으로 기본 24시간을 제안.
+
+최종 판단:
+
+- 1차 구현은 "중복 클릭 방지"로 표현할 수 있다.
+- 이력서에서 멱등 설계를 강하게 주장하려면 별도 idempotency 테이블, request fingerprint, TTL 정책까지 구현/검증하는 것이 더 적절하다.
+- TTL은 기본 24시간으로 설계한다.
+- 같은 key + 같은 fingerprint는 재시도로 처리하고, 같은 key + 다른 fingerprint는 충돌로 차단한다.
+
+반영 상태:
+
+- 설계 문서 작성 완료.
+- 별도 idempotency 테이블, request fingerprint, 24시간 TTL 코드 구현 완료.
+- `./gradlew.bat test` 통과.
+- API before/after 검증 증거는 아직 전.
+
+증거:
+
+- `docs/idempotency-design-review.md`
+
 ### 2026-06-29: 부분 쓰기 롤백 검증
 
 내 입력:
