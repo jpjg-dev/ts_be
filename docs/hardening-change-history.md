@@ -466,11 +466,35 @@ AI 출력:
 - 설계 문서 작성 완료.
 - 별도 idempotency 테이블, request fingerprint, 24시간 TTL 코드 구현 완료.
 - `./gradlew.bat test` 통과.
-- API before/after 검증 증거는 아직 전.
+- API after 검증 완료.
+
+검증:
+
+```text
+API: POST /api/memberassetdetails/payment
+Header: Idempotency-Key: idem-fingerprint-after-001
+request #1: amount=1000, reason=idempotency-fingerprint-after
+request #2: amount=5000, reason=idempotency-fingerprint-after
+expected: request #1 HTTP 200, request #2 HTTP 409
+actual: request #1 HTTP 200, request #2 HTTP 409
+deposit: 101000
+payment_log_count: 1
+payment_log_sum: 1000
+idempotency status: SUCCEEDED
+request_fingerprint_length: 64
+ttl_active: 1
+```
+
+최종 판단:
+
+- 같은 key + 같은 요청 내용은 재시도로 처리할 수 있다.
+- 같은 key + 다른 요청 내용은 `409 Conflict`로 차단된다.
+- 두 번째 요청은 잔액과 거래 로그에 반영되지 않았다.
 
 증거:
 
 - `docs/idempotency-design-review.md`
+- `docs/evidence/2026-06-30-idempotency-fingerprint-after/summary.md`
 
 ### 2026-06-29: 부분 쓰기 롤백 검증
 

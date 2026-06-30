@@ -1,0 +1,7 @@
+BaseUrl: http://localhost:19091
+API: POST /api/memberassetdetails/payment
+Idempotency-Key: idem-fingerprint-after-001
+Request #1: amount=1000, reason=idempotency-fingerprint-after, userId=00000000-0000-0000-0000-000000000002
+Request #2: amount=5000, reason=idempotency-fingerprint-after, userId=00000000-0000-0000-0000-000000000002
+Expected: request #1 HTTP 200, request #2 HTTP 409, deposit=101000, payment_log_count=1, payment_log_sum=1000
+Actual: request #1 HTTP 200, request #2 HTTP 409
