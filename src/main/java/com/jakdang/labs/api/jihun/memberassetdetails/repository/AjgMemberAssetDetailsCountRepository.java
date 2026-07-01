@@ -23,8 +23,23 @@ public class AjgMemberAssetDetailsCountRepository {
         QUserEntity user = QUserEntity.userEntity;
 
         BooleanBuilder where = new BooleanBuilder();
-        if (userRoleIndex != null) {
-            where.and(userTesseris.userRoleIndex.eq(userRoleIndex));
+        if (hasText(userEmail)) {
+            where.and(user.email.startsWith(userEmail.trim()));
+        }
+        if (hasText(userName)) {
+            where.and(user.name.startsWith(userName.trim()));
+        }
+        if (hasText(userPhone)) {
+            where.and(user.phone.startsWith(userPhone.trim()));
+        }
+
+        if (canCountByUsersOnly(userName, userEmail, userPhone, userRoleIndex)) {
+            Long count = queryFactory
+                .select(user.id.count())
+                .from(user)
+                .where(where)
+                .fetchOne();
+            return count != null ? count : 0L;
         }
 
         boolean needsUserJoin = hasText(userEmail) || hasText(userName) || hasText(userPhone);
@@ -32,17 +47,11 @@ public class AjgMemberAssetDetailsCountRepository {
             .select(userTesseris.userIndex.count())
             .from(userTesseris);
 
+        if (userRoleIndex != null) {
+            where.and(userTesseris.userRoleIndex.eq(userRoleIndex));
+        }
         if (needsUserJoin) {
             query.leftJoin(userTesseris.usersId, user);
-            if (hasText(userEmail)) {
-                where.and(user.email.startsWith(userEmail.trim()));
-            }
-            if (hasText(userName)) {
-                where.and(user.name.contains(userName.trim()));
-            }
-            if (hasText(userPhone)) {
-                where.and(user.phone.contains(userPhone.trim()));
-            }
         }
 
         Long count = query.where(where).fetchOne();
@@ -51,5 +60,14 @@ public class AjgMemberAssetDetailsCountRepository {
 
     private boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
+    }
+
+    private boolean canCountByUsersOnly(
+            String userName,
+            String userEmail,
+            String userPhone,
+            Integer userRoleIndex) {
+        return (hasText(userEmail) || hasText(userName) || hasText(userPhone))
+            && userRoleIndex == null;
     }
 }

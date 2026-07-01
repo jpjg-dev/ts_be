@@ -25,7 +25,12 @@ import java.time.LocalDateTime;
  * user_coupon_value - 쿠폰으로 사용된 금액
  */
 @Entity
-@Table(name = "user_cm_log")
+@Table(name = "user_cm_log", indexes = {
+    @Index(name = "idx_ucl_trigger_log", columnList = "user_index_event_trigger, user_cm_log_index"),
+    @Index(name = "idx_ucl_party_log", columnList = "user_index_event_party, user_cm_log_index"),
+    @Index(name = "idx_ucl_created_log", columnList = "user_cm_log_create_time, user_cm_log_index"),
+    @Index(name = "idx_ucl_filter_log", columnList = "user_cm_log_payment_index, user_cm_log_transaction_type_index, user_cm_log_value_type_index, user_cm_log_create_time, user_cm_log_index")
+})
 @Data
 @Builder
 @NoArgsConstructor

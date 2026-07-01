@@ -9,7 +9,9 @@ import java.time.LocalDate;
 import com.jakdang.labs.api.auth.entity.UserEntity;
 
 @Entity
-@Table(name = "user_tesseris")
+@Table(name = "user_tesseris", indexes = {
+    @Index(name = "idx_user_tesseris_role", columnList = "user_role_index")
+})
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

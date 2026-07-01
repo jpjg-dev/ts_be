@@ -40,6 +40,7 @@ import java.util.stream.Collectors;
 public class UserCmLogService {
 
     private final AjhUserCmLogRepository userCmLogRepository;
+    private final AjhUserCmLogSearchRepository userCmLogSearchRepository;
     private final AjhUserRoleRepository userRoleRepository;
     private final AjhUserCmLogValueTypeRepository userCmLogValueTypeRepository;
     private final AjhUserCmLogPaymentRepository userCmLogPaymentRepository;
@@ -388,7 +389,7 @@ public class UserCmLogService {
                 triggerUserEmail, partyUserEmail, partyUserName, startDateTime, endDateTime);
         
         // Repository에서 동적 검색 실행 (페이징 지원)
-        Page<UserCmLog> userCmLogPage = userCmLogRepository.findBySearchCriteriaWithLike(
+        Page<UserCmLog> userCmLogPage = userCmLogSearchRepository.search(
             triggerUserEmail,
             partyUserEmail,
             partyUserName,

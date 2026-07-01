@@ -23,9 +23,9 @@ public interface AjgMemberAssetDetailsRepository extends JpaRepository<UserTesse
         SELECT us.id
         FROM users us
         JOIN user_tesseris u ON u.users_id = us.id
-        WHERE us.email LIKE CONCAT(:userEmail, '%')
-        AND (:userName IS NULL OR us.name LIKE CONCAT('%', :userName, '%'))
-        AND (:userPhone IS NULL OR us.phone LIKE CONCAT('%', :userPhone, '%'))
+        WHERE (:userEmail IS NULL OR us.email LIKE CONCAT(:userEmail, '%'))
+        AND (:userName IS NULL OR us.name LIKE CONCAT(:userName, '%'))
+        AND (:userPhone IS NULL OR us.phone LIKE CONCAT(:userPhone, '%'))
         AND (:userRoleIndex IS NULL OR u.user_role_index = :userRoleIndex)
         ORDER BY us.email
         """, nativeQuery = true)
@@ -113,8 +113,8 @@ public interface AjgMemberAssetDetailsRepository extends JpaRepository<UserTesse
             GROUP BY store_user_index
         ) t7 ON u.user_index = t7.store_user_index
         WHERE (:userEmail IS NULL OR us.email LIKE CONCAT(:userEmail, '%'))
-        AND (:userName IS NULL OR us.name LIKE CONCAT('%', :userName, '%'))
-        AND (:userPhone IS NULL OR us.phone LIKE CONCAT('%', :userPhone, '%'))
+        AND (:userName IS NULL OR us.name LIKE CONCAT(:userName, '%'))
+        AND (:userPhone IS NULL OR us.phone LIKE CONCAT(:userPhone, '%'))
         AND (:userRoleIndex IS NULL OR u.user_role_index = :userRoleIndex)
         """, nativeQuery = true)
     List<Object[]> findMemberAssetDetails(
