@@ -541,3 +541,156 @@ payment_log_sum = 0
 증거:
 
 - `docs/evidence/2026-06-29-partial-write-rollback/summary.md`
+
+### 2026-06-30: 멱등 예외 전수 감사 및 키리스 요청 차단
+
+내 입력:
+
+- 지정한 멱등 조건(더블클릭 방지 / 창 닫지 않고 재지급 / 지급 후 회수)이 실제로 통과하는지 직접 검증 요청.
+- 추가로 터질 수 있는 예외가 더 없는지 전수 확인 요청.
+
+AI 출력:
+
+- 실행 중인 백엔드에 curl로 직접 호출해 멱등 동작을 재현·검증.
+- 멱등 핵심 동작(더블클릭, 같은 키+다른 금액, 처리 중 동시 요청, TTL)은 fingerprint + 상태머신으로 이미 견고하게 처리됨을 확인.
+- 남은 예외 4종을 분류: (A) 같은 키+다른 금액 = 이미 409 차단됨, (B) 두 탭/다른 키 = 다른 작업이므로 의도된 동작, (C) 초과 회수 음수 잔액 = 가드 없음, (D) 멱등 키 없는 요청 = 멱등 미적용으로 중복 반영 가능.
+
+검증:
+
+```text
+조건1 더블클릭(같은 키 2회): 1차=처리 완료, 2차=이미 처리된 요청, deposit +1000 1회만, 로그 1건
+조건2 다른 키 재지급: 정상 반영
+조건3 지급 후 같은 키 회수: 둘 다 성공 (payment_index 1/2로 분리)
+예외A 같은 키+다른 금액: 2차 HTTP 400/409 "다른 요청 내용", 잔액 미반영
+예외D 키 없는 지급/회수: 수정 전 2회 모두 반영(중복) 확인
+```
+
+최종 판단:
+
+- C(초과 회수 음수 잔액)는 가상화폐/포인트 도메인 정책상 음수 허용이므로 그대로 둔다(기존 정책과 일치).
+- D(키 없는 요청)는 멱등 보호가 비활성화되므로 차단한다. 멱등 키를 필수로 강제한다.
+
+변경:
+
+- 컨트롤러 `/payment`, `/collection`에 `Idempotency-Key` 헤더 필수 검증 추가. 없거나 공백이면 400 반환.
+
+검증 상태:
+
+- 수정 후 curl 검증 완료: 키 없는 지급/회수 모두 400 "Idempotency-Key 헤더가 필요합니다", 키 있는 정상 요청은 통과.
+
+### 2026-06-30: 다중 선택 지급/회수 멱등 충돌 수정
+
+내 입력:
+
+- 프론트엔드를 실제로 띄워 멱등성을 검증하기 위해 어드민 프론트(`ERP-Tesseris-react-admin`)를 클론·구동.
+
+AI 출력:
+
+- 프론트가 다중 선택 시 회원을 1명씩 N번 호출하면서 같은 멱등 키를 재사용하는 구조임을 확인.
+- 백엔드 멱등 fingerprint에 회원 목록이 포함되므로, 같은 키의 2번째 회원 호출부터 fingerprint 불일치로 409 거부됨을 재현.
+
+검증:
+
+```text
+같은 키로 회원 2명 개별 호출: 1번째 성공, 2번째 "다른 요청 내용" 거부
+members 배열로 2명 한 번에 호출: 둘 다 성공
+```
+
+최종 판단:
+
+- 백엔드 bulk 처리(`processBulkPayment`)는 회원 목록을 한 트랜잭션으로 받도록 설계되어 있으므로, 프론트가 회원별 N번이 아니라 `members` 배열 한 번으로 호출해야 한다.
+- 멱등 키는 작업 단위로 1개를 생성·고정해야 한다(모달 열 때 발급, 제출/재시도에 재사용, 성공 후 교체).
+
+변경:
+
+- 프론트 지급/회수 제출을 `members` 배열 단일 호출로 변경.
+- 멱등 키를 호출당 신규 발급이 아닌 작업 단위(모달) 안정 키로 변경.
+
+검증 상태:
+
+- 브라우저에서 더블클릭/재지급/지급 후 회수 동작 확인 완료.
+
+### 2026-06-30: 미사용 코드 정리 (백엔드/프론트)
+
+최종 판단:
+
+- 멱등 키 필수화(D) 이후 도달 불가능해진 코드 경로를 제거한다.
+
+변경:
+
+- 백엔드: `processPayment`/`processCollection`의 키리스 분기(키 없는 잔액 갱신 + 로그 INSERT) 제거, 방어 가드로 대체. 그 경로 전용이던 repository `insertPaymentLog`/`insertCollectionLog`(키 없는 변형) 삭제.
+- 프론트: 지급/회수 모달의 미사용 필드(`memberId`, `currentCmHeld`)와 그로 인해 죽은 `selectedMember` 상태/프롭 제거.
+
+검증 상태:
+
+- `./gradlew compileJava` 성공, 프론트 ESLint 0 error.
+
+### 2026-06-30: 회원 자산 현황/내역 그리드 선택 누적 버그 수정
+
+내 입력:
+
+- 페이징 그리드에서 (1) 체크 없이 엑셀 다운로드 시 현재 페이지만 받아지는 문제, (2) 페이지별 전체 선택이 누적되지 않는 문제를 수정 요청. 순서는 (2) 선택 누적부터.
+- 참고: 이 작업은 원래 범위에서 제외했던 프론트엔드지만, 지급/회수 대상 선택 정확성과 직접 연결되므로 포함.
+
+AI 출력:
+
+- MUI X DataGrid v8 서버 페이징에서 행 id가 페이지 위치 기반(`row-N`)이고, 커스텀 체크박스가 내장 선택을 잘못 재구현해 헤더/행 선택의 id 공간이 어긋나 있었음을 확인.
+- 근본 원인은 안정적 엔티티 id로 된 단일 선택 소스의 부재로 진단.
+
+변경:
+
+- 커스텀 체크박스 컬럼·이중 선택 상태 제거 → MUI 내장 `checkboxSelection` + `keepNonExistentRowsSelected` 사용.
+- 행 식별자를 안정 PK로 고정: 자산 현황은 `userIndex`, 거래 내역은 `userCmLogIndex`.
+- 선택 단일 소스를 부모 컴포넌트의 `rowSelectionModel`(MUI v8 `{type, ids:Set}`)로 통일.
+- 다른 페이지 선택 데이터는 누적 맵에 보존. 선택 변경 핸들러는 현재 페이지 선택만 권위있게 반영하고 다른 페이지는 보존하도록 구현(헤더 해제가 모델 전체를 비워도 다른 페이지가 유지됨).
+- 거래 내역 폼의 데이터 변환 4곳에 `userCmLogIndex` 보존 추가(누락 시 getRowId undefined로 그리드 런타임 에러).
+
+검증 상태:
+
+- 브라우저 검증 완료: 페이지별 전체 선택 누적, 1페이지 해제 시 2페이지 유지, 선택 항목 엑셀 다운로드, 페이지 전환 모두 정상.
+- 자산 현황·거래 내역 두 그리드 동일 적용.
+
+남은 작업:
+
+- 문제(1) 대용량 전체 다운로드는 100만 행을 브라우저에서 생성하면 메모리 한계가 있으므로, 백엔드 스트리밍(SXSSF) 도입과 함께 처리 예정.
+
+### 2026-07-01: 검색 팩토리 개선 (4차) — 내역/현황 동적 WHERE + prefix + count 분리
+
+내 입력:
+
+- 내역/현황 필터 검색 쿼리와 팩토리를 개선했으니 JMeter로 부하 검증하고 근거를 남길 것.
+- 케이스 매트릭스: 현황(email/name/phone → users 인덱스 후보 축소 / role만 → user_tesseris.user_role_index / 조건 없음 → 기존 페이징), 내역(trigger·party email·id → LIKE 'kw%' / party name → users.name LIKE 'kw%' / 날짜·타입 → user_cm_log 복합 인덱스 / 여러 조건 → 실제 조건만 WHERE, OR 제거).
+
+AI 출력:
+
+- 개선 이력을 1~3차로 재구성: (1차) role 인덱스, (2차) count 분리 + QueryDSL 동적 count, (3차) 현황 email prefix 재작성. 이번을 4차로 판정.
+- 4차의 새 측정지점은 내역 검색 팩토리(`AjhUserCmLogSearchRepository`)로 특정 — 3차까지는 현황만 최적화됨.
+
+변경:
+
+- 내역: EntityManager 기반 동적 JPQL 조립 팩토리 신설. 입력된 조건만 WHERE에 추가(`:x IS NULL OR` 제거), email/id/name prefix LIKE(`kw%`), 목록과 별도 `COUNT(DISTINCT)` 쿼리. `UserCmLogService.searchUserCmLogs`가 위임.
+- 현황: count 팩토리(QueryDSL BooleanBuilder)를 `startsWith` prefix + 검색어 없으면 `users` 조인 생략으로 정제.
+
+검증 (evidence: `docs/evidence/2026-07-01-search-factory-after/`):
+
+- DB 1M(users/user_tesseris), user_cm_log 100,149.
+- 쿼리 레벨 EXPLAIN ANALYZE(내역 trigger email): COUNT 286ms→5.99ms(약 48x), 목록 LIMIT 25 6.71ms→0.72ms(약 9x). after 플랜은 idx_users_email prefix range → idx_ucl_trigger_log 조인.
+- JMeter after(threads 10 × loops 5): 전 시나리오 error 0%. 선택적 검색 H1 email 14.8ms / H2 role 19.6ms / A1 trigger email 73.7ms / A2 party email 37.3ms. 광범위·무조건 H3 105.7ms / A3 date+type 176.4ms / A4 combo 289.5ms(p95 411ms).
+- 정확성: totalElements H1=1, H2=50000, A1=1001, A3=33423 모두 실데이터 분포와 일치.
+
+최종 판단:
+
+- 내역 검색도 현황과 동일 원리(prefix 인덱스 + 후보 축소 + count 분리)로 개선 확인. 광범위 조건(전체의 33%, 전 유저 prefix)은 매칭 대상 자체가 커서 100~290ms이나 설계 결함 아님, 무에러.
+
+반영 상태: 코드 반영(미커밋 워킹트리), evidence 저장, README 인덱스 갱신 완료.
+
+## 검색 성능 개선 누적 요약 (1~4차)
+
+| 차수 | 개선 | 대표 수치 |
+| --- | --- | --- |
+| 1차 | role 인덱스(`idx_user_role`) | count 266→6ms(43x), deep page 279→1.2ms(240x) @10k |
+| 2차 | count 분리 + QueryDSL 동적 count | 현황 role=3 JMeter avg 4,887→21.56ms(227x), p95 6,951→29ms, tps 1.95→28.1(14.4x) @1M |
+| 3차 | 현황 email prefix 재작성 + `idx_users_email` | 후보 조회 502→0.149ms, count 392→0.0305ms @1M |
+| 4차 | 내역 검색 팩토리(동적 WHERE+prefix+count 분리) + 현황 count 정제 | 내역 count 286→6ms(48x), 목록 6.7→0.7ms(9x); JMeter 선택검색 15~74ms, error 0% @1M |
+
+누적 효과(현황 검색 기준): 4,887ms(2차 before) → 15~20ms(선택적 검색 after) ≈ 약 250x, 그리고 최적화 원리를 내역까지 확장 완료.
