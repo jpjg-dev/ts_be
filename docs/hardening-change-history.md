@@ -674,3 +674,66 @@ AI 출력:
 - 부분매칭을 인덱스로 하려면 별도 도구(FULLTEXT ngram / ES) 필요 — 미도입, 확장 경로로 남김.
 
 반영 상태: 코드 반영, 컴파일 통과. 검색 최적화(prefix) 관련 JMeter evidence는 코드가 contains로 회귀해 무효가 되어 전부 제거함.
+
+### 2026-07-01: 대용량 엑셀(CSV) 전체 다운로드 스트리밍 (문제1 / B-8)
+
+내 입력:
+
+- 목표: 100만+ 규모 데이터를 엑셀 형태로 다운로드. 문제: 브라우저에서 100만 행을 만들면 OOM + 매우 오래 걸림. 기존 다운로드는 최근 3만 건으로 잘라놓은 상태.
+- 발견한 버그: 내역/현황에서 필터 검색으로 120건이 나와도, 미선택(무선택) 전체 다운로드는 그 필터를 무시하고 DB 전체를 긁어옴. 사용자가 본 결과와 다운로드가 불일치.
+- 제약: SOLID/YAGNI를 지키면서 "누구나 호출해서 쓸 수 있는" 재사용 구조. 라이브러리/방법 1~2개가 아니라 그 이상 비교.
+
+변경 (구현):
+
+- `CsvExportWriter` (신규 재사용 유틸, `common/util`): 도메인을 모르는 순수 CSV/ZIP 스트리밍 라이터. 호출자는 헤더 + `nextBatch`(배치 공급 람다) + `toRow`(행 변환 람다) 3개만 주면 됨. 배치마다 flush → 메모리 O(배치). 총건수가 파일당 한계를 넘으면 `writeZippedCsv`로 100만 행씩 잘라 `part_1.csv, _2.csv...` zip 압축. UTF-8 BOM + CSV escaping. 순수 로직 JUnit 2개(escaping / 청크경계 분할) 통과.
+- 현황·내역 각각 **export 전용 키셋(커서) sibling 쿼리** + 서비스 `findForExport`/`countForExport` 추가. 기존 검색 WHERE절과 DTO 매퍼를 그대로 재사용하고, 키셋 조건 1줄 + `ORDER BY ... DESC`만 더함. 그리드(OFFSET) 경로는 건드리지 않음.
+- `ExcelDownloadService`/`ExcelDownloadController` 전면 재작성: `StreamingResponseBody`로 스트리밍, 총건수 > `MAX_ROWS_PER_FILE(100만)`이면 zip 자동 분할, 아니면 단일 csv. 3만 건 하드캡 제거.
+- **버그 수정(재설계의 척추):** 미선택 전체 다운로드가 현재 formData 필터를 파라미터로 관통(현황/내역 폼의 else 분기 교체 + blob 저장 헬퍼 `saveBlobResponse`). 서버 `Content-Disposition` 파일명으로 저장(.csv/.zip 자동).
+- 죽은 코드 삭제: `ExcelDownloadRepository`, `ExcelDownloadDto`(옛 최적화 레이어, 264줄). `ExcelDownloadConfig/Properties`는 taekjun 모듈이 써서 유지.
+
+설계 결정 & 트레이드오프 (면접 방어카드):
+
+- **CSV (≠ xlsx/POI):** 1M+ 안전 다운로드의 본질은 "스트리밍"이지 "셀 서식"이 아니다. 프로젝트에 POI 의존성 없음, CSV는 신규 의존성 0 + 스트리밍이 자연스럽고 + 행 한계 없음. 서식이 진짜 필요해지면 `CsvExportWriter` 자리에 POI SXSSF 구현을 끼우면 됨(인터페이스 유지).
+- **고정행수 분할 (≠ 년도 분할):** 엑셀 뷰어 104만 행 한계는 사용자가 부딪히는 벽이고 개발자가 풀어야 함. 년도 분할은 바쁜 해가 또 한계를 넘어 "각 파일이 열림"을 보장 못 함(분포 의존). 고정행수(≤100만/파일)는 분포와 무관하게 무조건 각 파일이 열리고, group-by 없어 단순하며, 날짜 없는 현황에도 적용됨.
+- **동기 스트리밍 (≠ 비동기 export job):** 진짜 초대용량 운영이면 비동기 job + 오브젝트스토리지 + presigned URL이 정석. 포트폴리오/사내툴엔 YAGNI. 동기 스트리밍으로 견고성 확보하고 비동기는 확장 경로로 문서화.
+- **키셋(export) + OFFSET(grid) 병행:** OFFSET은 깊은 페이지에서 앞 행을 전부 스캔·폐기해 100만째가 느림("오래 걸림"의 원인). export는 처음→끝 순차라 키셋이 딱 맞고 페이지당 상수시간. 그리드 UI는 임의 페이지 점프가 필요해 OFFSET 유지(키셋으로 갈아엎지 않음).
+
+검증 (B4, curl · 로컬 1M 시드, `/search`의 totalElements 대비 export CSV 데이터행수 비교):
+
+- **현황 필터정합성(미선택=필터 관통, 버그 수정 증명):** `userEmail=perfuser000123` → search 0 / export 0 ✓, `perfuser00002` → 1 / 1 ✓, `perfuser0001` → 10 / 10 ✓. 멀티배치: `perfuser001` → search 10099 / export 10099 ✓ (약 4s, 3배치 순회).
+- **내역 필터정합성:** `eventTriggerUserEmail=perfuser00002` → search 1067 / export 1067 ✓, `perfuser0001` → 10000 / 10000 ✓ (2배치 순회 → 키셋 커서 정상 전진·종료 증명).
+- **인코딩:** 응답 선두 3바이트 `EF BB BF`(UTF-8 BOM) 확인 → 엑셀 한글 정상.
+- **3만 캡 제거:** 임의 건수(10000·10099 등)를 잘림 없이 정확히 반환. `Content-Type: text/csv; charset=UTF-8`.
+- **메모리:** 배치(5000행) 단위 flush로 O(배치) 유지(스트리밍 본질). 총건수 > 100만이면 zip 자동 분할(로컬 시드 정확히 100만이라 이 경로는 단위테스트 `CsvExportWriterTest`로 검증, curl은 단일 csv 경로).
+- **알려진 성능 한계(정합성과 무관):** 무필터 1M 풀덤프는 스트리밍되나 응답시간이 김 — 상세 쿼리의 무거운 LEFT JOIN + 배치마다 `temporary_regular_master` GROUP BY 서브쿼리가 재계산됨(원본 조회 쿼리에서 상속). 필터가 있으면 빠름(위 4s). 개선안: 서브쿼리 사전집계/커버링 인덱스 또는 응답 타임아웃 상향 → 별도 최적화 과제로 분리.
+
+반영 상태: 백엔드/프론트 코드 반영, 컴파일·eslint 통과, `CsvExportWriter` JUnit 2 통과. 서브에이전트 구동(Task마다 새 구현자 + 스펙/품질 리뷰)으로 실행.
+
+확장 경로 (안 만든 것 + 이유):
+
+- **비동기 export job:** 진짜 초대용량 운영 정석(job 상태머신 + S3 presigned + 폴링/알림). AWS S3 SDK가 이미 build.gradle에 있어 확장 가능. 지금은 동기 스트리밍으로 견고성 확보 후 YAGNI로 보류.
+- **년도별 zip:** 고정행수보다 "열림 보장"이 약함(분포 의존). 내역(시계열)엔 의미 있으나 현황(스냅샷)엔 불가 → 비대칭이라 채택 안 함.
+- **XLSX 서식:** 필요 시 `CsvExportWriter` 자리에 POI SXSSF 구현 스왑(슬라이딩 윈도우, 시트당 104만 → 멀티시트). 인터페이스 유지하므로 호출부 무변경.
+
+부수 발견 (범위 밖, 별도 처리 대상):
+
+- **날짜 필터 선재 버그:** 프론트는 `<input type="date">`의 `yyyy-MM-dd`를 그대로 전송하는데, 백엔드 `parseDateTime`은 `yyyy-MM-dd HH:mm:ss`를 기대 → 파싱 실패 시 null 반환 → 날짜 필터가 grid 검색·export 양쪽에서 조용히 드롭됨. 이번 export 기능이 만든 게 아니라 기존 grid도 동일(export는 grid와 일관되게 동작). 수정안: 프론트가 `00:00:00`/`23:59:59`를 붙이거나, 백엔드 파서가 date-only도 허용.
+
+---
+
+## 부록: 용어 정리 (대용량 다운로드 관련 · 직접 공부용)
+
+이 절은 위 작업에서 쓴 개념을 면접/학습용으로 풀어둔 것. 코드보다 이 이해가 더 중요하다.
+
+- **키셋(Keyset) / 커서(Cursor) 페이징:** "다음 페이지"를 페이지 번호가 아니라 마지막으로 본 행의 키로 지정하는 방식. `WHERE id < :lastId ORDER BY id DESC LIMIT N`. 매 페이지가 인덱스 범위 스캔이라 몇 페이지째든 상수시간. 단점: 임의 페이지("47페이지로 점프")가 안 됨 → 순차 순회(=export)에 최적.
+- **OFFSET 페이징:** `LIMIT N OFFSET M`. DB가 앞의 M개 행을 실제로 읽고 버린 뒤 N개를 반환 → M이 커질수록(깊은 페이지) 선형으로 느려짐(사실상 O(M)). 임의 페이지 점프가 되니 그리드 UI엔 맞음. 100만 번째 페이지가 느린 근본 원인.
+- **Late Materialization / Deferred Join(지연 조인):** 무거운 컬럼/조인을 먼저 다 끌고 오지 말고, ① 조건에 맞는 "후보 PK 목록"만 싸게 뽑은 뒤 ② 그 PK들로만 상세 컬럼/조인을 수행. 대량 LEFT JOIN 결과를 필터 전에 만드는 낭비를 줄임. 단, ①의 키 선택이 인덱스로 싸야 이득(=술어가 sargable해야 함).
+- **Sargable(Search-ARGument-able) 술어:** 인덱스를 탈 수 있는 조건. `email LIKE 'kw%'`(접두 일치)나 `id = :x`는 sargable → 인덱스 범위 스캔. `email LIKE '%kw%'`(선행 와일드카드)나 `SUBSTRING_INDEX(email,'@',1) = :x`(컬럼에 함수 적용)는 non-sargable → 풀스캔. 이번엔 부분매칭(`%kw%`) 요구라 일부러 non-sargable을 감수함.
+- **스트리밍(Streaming)의 본질:** 전체 결과를 메모리에 다 모아서 한 번에 주는 게 아니라, "조금 만들고 → 즉시 내보내고 → 버리고"를 반복. 최대 메모리 사용량이 전체 크기가 아니라 한 배치 크기(O(batch))로 고정됨. OOM 방지의 핵심.
+- **StreamingResponseBody(Spring MVC):** 컨트롤러가 `byte[]`/객체를 반환하는 대신 `OutputStream`을 받아 직접 응답 스트림에 써 내려가는 반환 타입. 서버가 전체 응답을 버퍼링하지 않아 대용량 다운로드에 적합. 우리 `CsvExportWriter`가 이 스트림에 CSV를 흘려보냄.
+- **ZipOutputStream / 고정행수 분할:** JDK 표준 zip 스트림. 파일당 100만 행이 차면 현재 엔트리를 닫고 `part_(n+1).csv` 엔트리를 열어 계속 씀 → 디스크/메모리에 전체를 모으지 않고 압축 스트리밍. 각 part는 자체 BOM+헤더를 가져 독립적으로 엑셀에서 열림.
+- **UTF-8 BOM(Byte Order Mark, `EF BB BF`):** 파일 맨 앞 3바이트. 엑셀은 BOM이 없으면 CSV를 시스템 기본 인코딩으로 읽어 한글이 깨짐. BOM을 붙이면 UTF-8로 인식 → 한글 정상.
+- **CSV vs XLSX / POI / XSSF / SXSSF:**
+  - CSV: 순수 텍스트, 스트리밍 자연스럽고 행 한계 없음, 서식 없음.
+  - Apache POI: 자바 엑셀 라이브러리. `XSSF`=xlsx를 메모리에 통째로(대용량 OOM 위험). `SXSSF`=스트리밍 xlsx, "슬라이딩 윈도우"(최근 N행만 힙에 두고 오래된 행은 임시 디스크로 flush)로 메모리 상수 유지. 서식이 꼭 필요할 때의 대안.
+- **FULLTEXT ngram 인덱스 / Elasticsearch:** 부분매칭(`%kw%`)을 인덱스로 빠르게 하려면 n-gram 토크나이저 + 역색인이 필요(MySQL FULLTEXT ngram, ES의 analyzer가 같은 계열). 지금은 미도입 → contains 풀스캔 감수, 확장 경로로 남김.
