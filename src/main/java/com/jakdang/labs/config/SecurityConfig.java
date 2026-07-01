@@ -17,6 +17,7 @@ import com.jakdang.labs.security.jwt.utils.JwtUtil;
 import com.jakdang.labs.security.jwt.utils.TokenUtils;
 import com.jakdang.labs.api.auth.service.RefreshTokenService;
 import com.jakdang.labs.api.auth.repository.UserTokenRepository;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -156,6 +157,10 @@ public class SecurityConfig {
         // 인증/인가 설정
         http
                 .authorizeHttpRequests(auth -> auth
+                        // 비동기 디스패치(StreamingResponseBody 등)는 최초 REQUEST에서 이미 인가됨.
+                        // SS6는 기본적으로 ASYNC 디스패치도 재검사하는데, JWTFilter(OncePerRequestFilter)는
+                        // async 디스패치를 스킵해 SecurityContext가 비어 Access Denied가 난다 → ASYNC는 통과시킨다.
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                         .requestMatchers(PUBLIC_URLS).permitAll()
                         .requestMatchers(SWAGGER_URLS).permitAll()
                         .requestMatchers(HttpMethod.GET, GET_PUBLIC_URLS).permitAll()
