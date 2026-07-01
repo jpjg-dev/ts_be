@@ -712,4 +712,4 @@ AI 출력:
 - `idx_users_email/name/phone`는 이 검색에 미사용(부분매칭 니즈 확정 시 제거 검토 대상). user_cm_log 복합·role 인덱스는 조인/정렬/role에 여전히 유효.
 - 부분매칭을 인덱스로 하려면 별도 도구(FULLTEXT ngram / ES) 필요 — 미도입, 확장 경로로 남김.
 
-반영 상태: 코드 반영, 컴파일 통과. 4차 evidence는 prefix 시점 측정으로 히스토리 보존.
+반영 상태: 코드 반영, 컴파일 통과. 4차 prefix JMeter evidence 폴더(`2026-07-01-search-factory-after`)는 코드가 contains로 회귀해 무효가 되어 제거함(측정 수치는 위 4차 항목·본 항목에 인라인 보존).
