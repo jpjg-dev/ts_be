@@ -422,6 +422,36 @@ public class UserCmLogService {
         return response;
     }
 
+    /** export용 키셋 조회 (lastId 이후 limit개). */
+    public List<UserCmLogResponseDto> findForExport(String eventTriggerUserEmail, String eventPartyUserEmail,
+            String eventPartyUserName, Long userRoleIndex, Long userRoleIndex2, Long userCmLogValueTypeIndex,
+            String startDateStr, String endDateStr, Long userCmLogPaymentIndex, Long userCmLogTransactionTypeIndex,
+            Long lastId, int limit) {
+        List<UserCmLog> rows = userCmLogRepository.findBySearchCriteriaWithLikeForExport(
+            processLikeParameter(eventTriggerUserEmail),
+            processLikeParameter(eventPartyUserEmail),
+            processLikeParameter(eventPartyUserName),
+            userRoleIndex,       // trigger role
+            userRoleIndex2,      // party role
+            userCmLogValueTypeIndex,
+            parseDateTime(startDateStr),
+            parseDateTime(endDateStr),
+            userCmLogPaymentIndex,
+            userCmLogTransactionTypeIndex,
+            lastId,
+            PageRequest.of(0, limit));
+        return rows.stream().map(this::convertToDto).collect(Collectors.toList());
+    }
+
+    /** export 대상 총건수 (csv vs zip 결정용). 기존 검색(size=1)의 totalElements 재사용. */
+    public long countForExport(UserCmLogSearchRequestDto req) {
+        req.setPage(0);
+        req.setSize(1);
+        Map<String, Object> r = searchUserCmLogs(req);
+        Object total = r.get("totalElements");
+        return total instanceof Number ? ((Number) total).longValue() : 0L;
+    }
+
     /**
      * 🆕 사용자 역할 목록 조회
      * 

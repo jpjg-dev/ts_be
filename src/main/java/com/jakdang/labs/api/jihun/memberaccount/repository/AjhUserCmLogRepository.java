@@ -259,4 +259,52 @@ public interface AjhUserCmLogRepository extends JpaRepository<UserCmLog, Long> {
                         @Param("transactionTypeIndex") Long transactionTypeIndex,
                         Pageable pageable);
 
+        /**
+         * 강화된 LIKE 검색 지원 동적 쿼리 (export용 키셋 조회)
+         *
+         * 목적: 대용량 CSV/ZIP export 시 OFFSET 없이 커서(lastId) 기반으로 다음 배치를 조회
+         *
+         * 특징:
+         * - WHERE 조건은 findBySearchCriteriaWithLike와 완전히 동일 (필터 재사용)
+         * - 키셋 조건 한 줄만 추가: lastId보다 작은 userCmLogIndex만 조회
+         * - Page가 아닌 List 반환: count 쿼리가 필요 없어 성능상 유리
+         *
+         * 사용 시나리오: export 스트리밍에서 배치 단위로 순차 조회
+         */
+        @Query("""
+                        SELECT DISTINCT ucl FROM UserCmLog ucl
+                        LEFT JOIN FETCH ucl.userIndexEventTrigger etu
+                        LEFT JOIN FETCH ucl.userIndexEventParty epu
+                        WHERE (:triggerUserEmail IS NULL OR :triggerUserEmail = '' OR
+                               etu.usersId.email LIKE CONCAT('%', :triggerUserEmail, '%') OR
+                               etu.usersId.id LIKE CONCAT('%', :triggerUserEmail, '%'))
+                          AND (:partyUserEmail IS NULL OR :partyUserEmail = '' OR
+                               epu.usersId.email LIKE CONCAT('%', :partyUserEmail, '%') OR
+                               epu.usersId.id LIKE CONCAT('%', :partyUserEmail, '%'))
+                          AND (:partyUserName IS NULL OR :partyUserName = '' OR
+                               epu.usersId.name LIKE CONCAT('%', :partyUserName, '%'))
+                          AND (:triggerRoleIndex IS NULL OR :triggerRoleIndex = 0 OR etu.userRoleIndex = :triggerRoleIndex)
+                          AND (:partyRoleIndex IS NULL OR :partyRoleIndex = 0 OR epu.userRoleIndex = :partyRoleIndex)
+                          AND (:valueTypeIndex IS NULL OR :valueTypeIndex = 0 OR ucl.userCmLogValueTypeIndex = :valueTypeIndex)
+                          AND (:startDate IS NULL OR ucl.userCmLogCreateTime >= :startDate)
+                          AND (:endDate IS NULL OR ucl.userCmLogCreateTime <= :endDate)
+                          AND (:paymentIndex IS NULL OR :paymentIndex = 0 OR ucl.userCmLogPaymentIndex = :paymentIndex)
+                          AND (:transactionTypeIndex IS NULL OR :transactionTypeIndex = 0 OR ucl.userCmLogTransactionTypeIndex = :transactionTypeIndex)
+                          AND (:lastId IS NULL OR ucl.userCmLogIndex < :lastId)
+                        ORDER BY ucl.userCmLogIndex DESC
+                        """)
+        List<UserCmLog> findBySearchCriteriaWithLikeForExport(
+                        @Param("triggerUserEmail") String triggerUserEmail,
+                        @Param("partyUserEmail") String partyUserEmail,
+                        @Param("partyUserName") String partyUserName,
+                        @Param("triggerRoleIndex") Long triggerRoleIndex,
+                        @Param("partyRoleIndex") Long partyRoleIndex,
+                        @Param("valueTypeIndex") Long valueTypeIndex,
+                        @Param("startDate") LocalDateTime startDate,
+                        @Param("endDate") LocalDateTime endDate,
+                        @Param("paymentIndex") Long paymentIndex,
+                        @Param("transactionTypeIndex") Long transactionTypeIndex,
+                        @Param("lastId") Long lastId,
+                        Pageable pageable);
+
 }
