@@ -718,6 +718,7 @@ AI 출력:
 부수 발견 (범위 밖, 별도 처리 대상):
 
 - **날짜 필터 선재 버그:** 프론트는 `<input type="date">`의 `yyyy-MM-dd`를 그대로 전송하는데, 백엔드 `parseDateTime`은 `yyyy-MM-dd HH:mm:ss`를 기대 → 파싱 실패 시 null 반환 → 날짜 필터가 grid 검색·export 양쪽에서 조용히 드롭됨. 이번 export 기능이 만든 게 아니라 기존 grid도 동일(export는 grid와 일관되게 동작). 수정안: 프론트가 `00:00:00`/`23:59:59`를 붙이거나, 백엔드 파서가 date-only도 허용.
+- **현황 export 키셋 + 곱셈 조인 잠재 위험(최종리뷰 finding A, follow-up):** 현황 export는 `user_index` 단일 키셋인데, 상세 쿼리가 `store`/`suggestion_user`를 `DISTINCT`/`GROUP BY` 없이 LEFT JOIN한다. 한 `user_index`가 여러 store/suggestion을 가지면 같은 키의 행이 여러 개 나오고, 그 중복 행이 5000행 배치 경계를 걸치면 다음 배치의 `user_index < :lastUserIndex`가 해당 유저를 통째로 제외 → 남은 중복 행이 유실될 수 있다. 현재 로컬 시드에선 `store`/`suggestion_user`가 비어 있어 1:1이라 미발생(B4에서 10099/10000 정확 일치로 확인). 그리드 조회(`findMemberAssetDetails`)도 동일한 비그룹 조인이라 export는 그리드와 동일 형태를 유지(plan의 "그리드 미러" 원칙)하기로 하고 수정은 보류. 근본 해결: 상세 쿼리를 `user_index` 기준 1:1로 접기(GROUP BY + `ANY_VALUE`) — count가 이미 distinct user 기준이라 의미도 일치. 내역 export는 유니크 PK(`userCmLogIndex`) 키셋이라 무관.
 
 ---
 
