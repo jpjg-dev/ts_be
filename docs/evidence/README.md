@@ -12,10 +12,6 @@
 | payment idempotency (지급 중복 요청) | `idempotency-before` | DONE — 재현됨 (같은 key 2회 요청, deposit +2000, log 2건) |
 | payment idempotency (지급 중복 요청) | `2026-06-29-idempotency-payment-after` | DONE — 개선 확인 (같은 key 2회 요청, deposit +1000, log 1건, key 1건) |
 | payment idempotency fingerprint (같은 key 다른 요청 차단) | `2026-06-30-idempotency-fingerprint-after` | DONE — 개선 확인 (같은 key로 amount 1000 성공 후 amount 5000 재사용 시 HTTP 409, deposit 101000, log 1건, request_fingerprint 64, TTL active) |
-| search bottleneck (EXPLAIN) | `search-explain-before` | DONE — 10k EXPLAIN 병목 확인 (전 조건 type=ALL, count 9-join 재실행) |
-| search 1M 시드 + role 인덱스 | `2026-06-29-search-index-after` | DONE — 1M 재측정, role 인덱스 count 266→6ms(43x)/deep page 279→1.2ms(240x), 와일드카드 `%kw%` 유지 결정, suggestion/store FK 스킵(0행) |
-| search count 분리 + QueryDSL 동적 count | `2026-06-29-search-count-before`, `2026-06-29-search-count-after` | DONE — 목록 List + QueryDSL 동적 count(검색어 없으면 us 조인 생략) + email 검색 500 수정. 1M JMeter role=3 동일조건: avg 4,887.74→21.56ms(227x), p95 6,951→29ms(240x), tps 1.95→28.1(14.4x), error 0%. select는 출력컬럼 고정이라 동적화 미적용 |
-| member asset email prefix search | `2026-07-01-memberasset-email-prefix-before`, `2026-07-01-memberasset-email-prefix-after` | DONE — `SUBSTRING_INDEX + %kw%`를 `email prefix + 후보 id 선조회 + 상세 조회`로 분리. 1M DB 기준 후보 조회 502ms→0.149ms, count 392ms→0.0305ms. JMeter after 50건 avg 17.70ms, p95 22.9ms, error 0% |
 | partial write / rollback | `2026-06-29-partial-write-rollback` | DONE — 잔액 UPDATE 후 강제 실패 시 deposit/log 모두 롤백 확인, 검증용 hook 제거 |
 | excel large query | (후순위) | - |
 

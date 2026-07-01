@@ -654,47 +654,6 @@ AI 출력:
 
 - 문제(1) 대용량 전체 다운로드는 100만 행을 브라우저에서 생성하면 메모리 한계가 있으므로, 백엔드 스트리밍(SXSSF) 도입과 함께 처리 예정.
 
-### 2026-07-01: 검색 팩토리 개선 (4차) — 내역/현황 동적 WHERE + prefix + count 분리
-
-내 입력:
-
-- 내역/현황 필터 검색 쿼리와 팩토리를 개선했으니 JMeter로 부하 검증하고 근거를 남길 것.
-- 케이스 매트릭스: 현황(email/name/phone → users 인덱스 후보 축소 / role만 → user_tesseris.user_role_index / 조건 없음 → 기존 페이징), 내역(trigger·party email·id → LIKE 'kw%' / party name → users.name LIKE 'kw%' / 날짜·타입 → user_cm_log 복합 인덱스 / 여러 조건 → 실제 조건만 WHERE, OR 제거).
-
-AI 출력:
-
-- 개선 이력을 1~3차로 재구성: (1차) role 인덱스, (2차) count 분리 + QueryDSL 동적 count, (3차) 현황 email prefix 재작성. 이번을 4차로 판정.
-- 4차의 새 측정지점은 내역 검색 팩토리(`AjhUserCmLogSearchRepository`)로 특정 — 3차까지는 현황만 최적화됨.
-
-변경:
-
-- 내역: EntityManager 기반 동적 JPQL 조립 팩토리 신설. 입력된 조건만 WHERE에 추가(`:x IS NULL OR` 제거), email/id/name prefix LIKE(`kw%`), 목록과 별도 `COUNT(DISTINCT)` 쿼리. `UserCmLogService.searchUserCmLogs`가 위임.
-- 현황: count 팩토리(QueryDSL BooleanBuilder)를 `startsWith` prefix + 검색어 없으면 `users` 조인 생략으로 정제.
-
-검증 (evidence: `docs/evidence/2026-07-01-search-factory-after/`):
-
-- DB 1M(users/user_tesseris), user_cm_log 100,149.
-- 쿼리 레벨 EXPLAIN ANALYZE(내역 trigger email): COUNT 286ms→5.99ms(약 48x), 목록 LIMIT 25 6.71ms→0.72ms(약 9x). after 플랜은 idx_users_email prefix range → idx_ucl_trigger_log 조인.
-- JMeter after(threads 10 × loops 5): 전 시나리오 error 0%. 선택적 검색 H1 email 14.8ms / H2 role 19.6ms / A1 trigger email 73.7ms / A2 party email 37.3ms. 광범위·무조건 H3 105.7ms / A3 date+type 176.4ms / A4 combo 289.5ms(p95 411ms).
-- 정확성: totalElements H1=1, H2=50000, A1=1001, A3=33423 모두 실데이터 분포와 일치.
-
-최종 판단:
-
-- 내역 검색도 현황과 동일 원리(prefix 인덱스 + 후보 축소 + count 분리)로 개선 확인. 광범위 조건(전체의 33%, 전 유저 prefix)은 매칭 대상 자체가 커서 100~290ms이나 설계 결함 아님, 무에러.
-
-반영 상태: 코드 반영(미커밋 워킹트리), evidence 저장, README 인덱스 갱신 완료.
-
-## 검색 성능 개선 누적 요약 (1~4차)
-
-| 차수 | 개선 | 대표 수치 |
-| --- | --- | --- |
-| 1차 | role 인덱스(`idx_user_role`) | count 266→6ms(43x), deep page 279→1.2ms(240x) @10k |
-| 2차 | count 분리 + QueryDSL 동적 count | 현황 role=3 JMeter avg 4,887→21.56ms(227x), p95 6,951→29ms, tps 1.95→28.1(14.4x) @1M |
-| 3차 | 현황 email prefix 재작성 + `idx_users_email` | 후보 조회 502→0.149ms, count 392→0.0305ms @1M |
-| 4차 | 내역 검색 팩토리(동적 WHERE+prefix+count 분리) + 현황 count 정제 | 내역 count 286→6ms(48x), 목록 6.7→0.7ms(9x); JMeter 선택검색 15~74ms, error 0% @1M |
-
-누적 효과(현황 검색 기준): 4,887ms(2차 before) → 15~20ms(선택적 검색 after) ≈ 약 250x, 그리고 최적화 원리를 내역까지 확장 완료.
-
 ### 2026-07-01: 검색 술어를 contains로 되돌림 (제품 판단)
 
 내 입력:
@@ -706,10 +665,10 @@ AI 출력:
 - 현황(list 후보/role 경로 + count 팩토리)·내역 팩토리의 검색 술어를 `kw%` → `%kw%`로 되돌림.
 - prefix 전제로 지은 식별자 정리: `findUserIdsByEmailPrefix` → `findUserIdsBySearch`, 내역 팩토리 파라미터 `*Prefix` → `*Keyword`.
 
-트레이드오프(4차 evidence 대비):
+트레이드오프:
 
 - 되돌린 필드는 다시 풀스캔. users 1M 기준 email `%kw%` ≈ 429ms, name `%kw%` ≈ 340ms(인덱스 있어도 못 씀). 대신 중간/뒤 부분매칭 가능.
 - `idx_users_email/name/phone`는 이 검색에 미사용(부분매칭 니즈 확정 시 제거 검토 대상). user_cm_log 복합·role 인덱스는 조인/정렬/role에 여전히 유효.
 - 부분매칭을 인덱스로 하려면 별도 도구(FULLTEXT ngram / ES) 필요 — 미도입, 확장 경로로 남김.
 
-반영 상태: 코드 반영, 컴파일 통과. 4차 prefix JMeter evidence 폴더(`2026-07-01-search-factory-after`)는 코드가 contains로 회귀해 무효가 되어 제거함(측정 수치는 위 4차 항목·본 항목에 인라인 보존).
+반영 상태: 코드 반영, 컴파일 통과. 검색 최적화(prefix) 관련 JMeter evidence는 코드가 contains로 회귀해 무효가 되어 전부 제거함.
