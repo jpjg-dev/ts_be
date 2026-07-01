@@ -105,6 +105,23 @@ public class AjgMemberAssetDetailsService {
         );
     }
 
+    /** export용 키셋 조회 (lastUserIndex 이후 limit개). 마지막 페이지면 limit 미만 반환. */
+    public List<MemberAssetDetailsResponseDto> findForExport(String userEmail, String userName,
+            String userPhone, Integer userRoleIndex, Integer lastUserIndex, int limit) {
+        List<Object[]> rows = ajgMemberAssetDetailsRepository.findMemberAssetDetailsForExport(
+            normalizeSearchKeyword(userEmail), normalizeSearchKeyword(userName),
+            normalizeSearchKeyword(userPhone), userRoleIndex, lastUserIndex,
+            PageRequest.of(0, limit));
+        return rows.stream().map(this::mapToDto).collect(Collectors.toList());
+    }
+
+    /** export 대상 총건수 (csv vs zip 결정용). 기존 count 쿼리 재사용. */
+    public long countForExport(String userEmail, String userName, String userPhone, Integer userRoleIndex) {
+        return ajgMemberAssetDetailsCountRepository.countMemberAssetDetails(
+            normalizeSearchKeyword(userEmail), normalizeSearchKeyword(userName),
+            normalizeSearchKeyword(userPhone), userRoleIndex);
+    }
+
     private String normalizeSearchKeyword(String value) {
         if (value == null || value.trim().isEmpty()) {
             return null;
