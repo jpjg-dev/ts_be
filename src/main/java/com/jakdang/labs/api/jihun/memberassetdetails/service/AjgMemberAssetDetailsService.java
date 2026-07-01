@@ -67,7 +67,7 @@ public class AjgMemberAssetDetailsService {
         
         List<Object[]> results;
         if (hasUserSearchCondition(userEmail, userName, userPhone)) {
-            List<String> userIds = ajgMemberAssetDetailsRepository.findUserIdsByEmailPrefix(
+            List<String> userIds = ajgMemberAssetDetailsRepository.findUserIdsBySearch(
                 userEmail,
                 userName,
                 userPhone,

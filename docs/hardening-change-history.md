@@ -694,3 +694,22 @@ AI 출력:
 | 4차 | 내역 검색 팩토리(동적 WHERE+prefix+count 분리) + 현황 count 정제 | 내역 count 286→6ms(48x), 목록 6.7→0.7ms(9x); JMeter 선택검색 15~74ms, error 0% @1M |
 
 누적 효과(현황 검색 기준): 4,887ms(2차 before) → 15~20ms(선택적 검색 after) ≈ 약 250x, 그리고 최적화 원리를 내역까지 확장 완료.
+
+### 2026-07-01: 검색 술어를 contains로 되돌림 (제품 판단)
+
+내 입력:
+
+- prefix(`kw%`) 대신 부분매칭(`%kw%`)이 필요. 1M에서 ~400ms면 감수 가능. prefix 속도로 부분매칭까지 원하면 FULLTEXT/ES 도입이 맞고, 지금은 그 인프라 없이 contains로 간다.
+
+변경:
+
+- 현황(list 후보/role 경로 + count 팩토리)·내역 팩토리의 검색 술어를 `kw%` → `%kw%`로 되돌림.
+- prefix 전제로 지은 식별자 정리: `findUserIdsByEmailPrefix` → `findUserIdsBySearch`, 내역 팩토리 파라미터 `*Prefix` → `*Keyword`.
+
+트레이드오프(4차 evidence 대비):
+
+- 되돌린 필드는 다시 풀스캔. users 1M 기준 email `%kw%` ≈ 429ms, name `%kw%` ≈ 340ms(인덱스 있어도 못 씀). 대신 중간/뒤 부분매칭 가능.
+- `idx_users_email/name/phone`는 이 검색에 미사용(부분매칭 니즈 확정 시 제거 검토 대상). user_cm_log 복합·role 인덱스는 조인/정렬/role에 여전히 유효.
+- 부분매칭을 인덱스로 하려면 별도 도구(FULLTEXT ngram / ES) 필요 — 미도입, 확장 경로로 남김.
+
+반영 상태: 코드 반영, 컴파일 통과. 4차 evidence는 prefix 시점 측정으로 히스토리 보존.

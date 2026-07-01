@@ -92,16 +92,16 @@ public class AjhUserCmLogSearchRepository {
         Map<String, Object> parameters = new HashMap<>();
 
         if (hasText(triggerUserEmail)) {
-            where.append(" AND (etuUser.email LIKE :triggerUserPrefix OR etuUser.id LIKE :triggerUserPrefix)");
-            parameters.put("triggerUserPrefix", triggerUserEmail.trim() + "%");
+            where.append(" AND (etuUser.email LIKE :triggerUserKeyword OR etuUser.id LIKE :triggerUserKeyword)");
+            parameters.put("triggerUserKeyword", "%" + triggerUserEmail.trim() + "%");
         }
         if (hasText(partyUserEmail)) {
-            where.append(" AND (epuUser.email LIKE :partyUserPrefix OR epuUser.id LIKE :partyUserPrefix)");
-            parameters.put("partyUserPrefix", partyUserEmail.trim() + "%");
+            where.append(" AND (epuUser.email LIKE :partyUserKeyword OR epuUser.id LIKE :partyUserKeyword)");
+            parameters.put("partyUserKeyword", "%" + partyUserEmail.trim() + "%");
         }
         if (hasText(partyUserName)) {
-            where.append(" AND epuUser.name LIKE :partyUserNamePrefix");
-            parameters.put("partyUserNamePrefix", partyUserName.trim() + "%");
+            where.append(" AND epuUser.name LIKE :partyUserNameKeyword");
+            parameters.put("partyUserNameKeyword", "%" + partyUserName.trim() + "%");
         }
         if (isPositive(triggerRoleIndex)) {
             where.append(" AND etu.userRoleIndex = :triggerRoleIndex");

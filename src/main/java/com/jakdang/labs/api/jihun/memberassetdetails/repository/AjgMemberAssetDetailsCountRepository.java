@@ -24,13 +24,13 @@ public class AjgMemberAssetDetailsCountRepository {
 
         BooleanBuilder where = new BooleanBuilder();
         if (hasText(userEmail)) {
-            where.and(user.email.startsWith(userEmail.trim()));
+            where.and(user.email.contains(userEmail.trim()));
         }
         if (hasText(userName)) {
-            where.and(user.name.startsWith(userName.trim()));
+            where.and(user.name.contains(userName.trim()));
         }
         if (hasText(userPhone)) {
-            where.and(user.phone.startsWith(userPhone.trim()));
+            where.and(user.phone.contains(userPhone.trim()));
         }
 
         if (canCountByUsersOnly(userName, userEmail, userPhone, userRoleIndex)) {
