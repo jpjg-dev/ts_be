@@ -664,6 +664,8 @@ AI 출력:
 
 - 현황(list 후보/role 경로 + count 팩토리)·내역 팩토리의 검색 술어를 `kw%` → `%kw%`로 되돌림.
 - prefix 전제로 지은 식별자 정리: `findUserIdsByEmailPrefix` → `findUserIdsBySearch`, 내역 팩토리 파라미터 `*Prefix` → `*Keyword`.
+- 현황 목록 조회는 `%kw%` 정책을 유지하면서도, 대량 상세 조인을 바로 수행하지 않고 사용자 후보 id를 먼저 조회한 뒤 상세 조회를 수행하는 수동 Deferred Join/Late Materialization 패턴으로 정리.
+- 내역 조회는 Deferred Join이 아니라, 입력된 조건만 WHERE에 추가하는 동적 쿼리 방식으로 정리해 `OR :param IS NULL` 고정 조건을 제거.
 
 트레이드오프:
 

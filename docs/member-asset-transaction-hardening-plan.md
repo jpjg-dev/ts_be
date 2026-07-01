@@ -247,6 +247,7 @@ WHERE user_cm_index = :userIndex
 
 - 1M 데이터 기준 회원 자산 검색 count 병목을 JMeter로 before/after 측정했다.
 - 목록 조회와 count를 분리하고, QueryDSL 동적 count로 검색어가 없을 때 불필요한 `users` 조인을 생략했다.
+- 회원 자산 현황 목록은 검색 조건으로 사용자 식별자 후보를 먼저 조회한 뒤 상세 조인을 수행하는 수동 Deferred Join/Late Materialization 패턴을 적용했다.
 - role index 적용 후 count/deep page 쿼리도 개선했다.
 - `%keyword%` 검색은 의도적으로 유지했고, 선행 와일드카드 특성상 일반 B-Tree 인덱스 기대 대상에서 제외했다.
 
@@ -308,7 +309,7 @@ WHERE user_cm_index = :userIndex
 - 회수도 원자적 UPDATE 기반 누적 처리로 바꿔 동시 회수 시 성공 응답/로그/잔액 반영 수 일치 확인
 - Idempotency-Key, 요청 내용 검증값, TTL 기반 멱등 설계를 적용해 같은 key 중복 지급은 1회만 반영하고, 같은 key의 다른 요청 재사용은 HTTP 409로 차단
 - 잔액 변경과 거래 로그 저장을 단일 트랜잭션으로 묶어 잔액 UPDATE 이후 예외 발생 시 부분 쓰기 0 확인
-- 회원 자산 검색 count 병목을 QueryDSL 동적 count와 인덱스 적용으로 개선해 1M JMeter 기준 avg 4,887.74ms -> 21.56ms, p95 6,951ms -> 29ms 확인
+- 회원 자산 검색에서 `%keyword%` 정책은 유지하되, 사용자 후보 선조회 후 상세 조인을 수행하는 Deferred Join 패턴과 QueryDSL 동적 count로 1M JMeter 기준 avg 4,887.74ms -> 21.56ms, p95 6,951ms -> 29ms 확인
 ```
 
 위 문장 중 엑셀 다운로드와 거래 내역 N+1은 아직 검증 전이므로 이력서에 포함하지 않는다.
