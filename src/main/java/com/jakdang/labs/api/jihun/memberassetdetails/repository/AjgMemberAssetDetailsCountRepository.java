@@ -35,7 +35,7 @@ public class AjgMemberAssetDetailsCountRepository {
         if (needsUserJoin) {
             query.leftJoin(userTesseris.usersId, user);
             if (hasText(userEmail)) {
-                where.and(user.email.substring(0, user.email.indexOf("@")).contains(userEmail.trim()));
+                where.and(user.email.startsWith(userEmail.trim()));
             }
             if (hasText(userName)) {
                 where.and(user.name.contains(userName.trim()));

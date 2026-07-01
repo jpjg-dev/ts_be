@@ -65,13 +65,27 @@ public class AjgMemberAssetDetailsService {
         log.info("userRoleIndex: {}", userRoleIndex);
         log.info("==========================");
         
-        List<Object[]> results = ajgMemberAssetDetailsRepository.findMemberAssetDetails(
-            userEmail,
-            userName,
-            userPhone,
-            userRoleIndex,
-            pageable
-        );
+        List<Object[]> results;
+        if (userEmail != null) {
+            List<String> userIds = ajgMemberAssetDetailsRepository.findUserIdsByEmailPrefix(
+                userEmail,
+                userName,
+                userPhone,
+                userRoleIndex,
+                pageable
+            );
+            results = userIds.isEmpty()
+                ? List.of()
+                : ajgMemberAssetDetailsRepository.findMemberAssetDetailsByUserIds(userIds);
+        } else {
+            results = ajgMemberAssetDetailsRepository.findMemberAssetDetails(
+                userEmail,
+                userName,
+                userPhone,
+                userRoleIndex,
+                pageable
+            );
+        }
         long totalCount = ajgMemberAssetDetailsCountRepository.countMemberAssetDetails(
             userEmail,
             userName,

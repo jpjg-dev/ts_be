@@ -16,7 +16,9 @@ import java.util.List;
  * 데이터베이스의 users 테이블과 매핑되는 사용자 정보 엔티티
  */
 @Entity
-@Table(name = "users")
+@Table(name = "users", indexes = {
+        @Index(name = "idx_users_email", columnList = "email")
+})
 @Getter
 @Setter
 @AllArgsConstructor
