@@ -1,5 +1,6 @@
 package com.jakdang.labs.api.jihun.common.util;
 
+import com.jakdang.labs.api.jihun.common.util.CsvExportWriter.Column;
 import org.junit.jupiter.api.Test;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -24,11 +25,15 @@ class CsvExportWriterTest {
     @Test
     void writeCsv_hasBomHeaderAndEscapesSpecialChars() throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
+        // 컬럼 = (헤더, 값 추출함수) 쌍. 값에 콤마가 있으면 quoting 되어야 함.
+        List<Column<String>> columns = List.of(
+            new Column<>("a", s -> s.split("\\|", -1)[0]),
+            new Column<>("b", s -> s.contains("|") ? s.split("\\|", -1)[1] : "")
+        );
         CsvExportWriter.writeCsv(
             out,
-            List.of("a", "b"),
-            batches(List.of(List.of("x", "y,z"))),   // 2번째 배치는 없음 → 종료
-            s -> List.of(s.split("\\|", -1)[0], s.contains("|") ? s.split("\\|", -1)[1] : "")
+            columns,
+            batches(List.of(List.of("x|y,z")))   // 2번째 배치는 없음 → 종료
         );
         String csv = out.toString(StandardCharsets.UTF_8);
         assertTrue(csv.startsWith("﻿"), "BOM으로 시작해야 함");
@@ -41,11 +46,11 @@ class CsvExportWriterTest {
     void writeZippedCsv_splitsByMaxRowsIntoSeparateEntries() throws IOException {
         // 5행, maxRowsPerFile=2 → 3개 파일(2,2,1)
         ByteArrayOutputStream out = new ByteArrayOutputStream();
+        List<Column<String>> columns = List.of(new Column<>("n", s -> s));
         CsvExportWriter.writeZippedCsv(
             out,
-            List.of("n"),
+            columns,
             batches(List.of(List.of("1", "2", "3"), List.of("4", "5"))), // 배치가 청크 경계를 가로지름
-            s -> List.of(s),
             2,
             "part"
         );
