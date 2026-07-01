@@ -66,7 +66,7 @@ public class AjgMemberAssetDetailsService {
         log.info("==========================");
         
         List<Object[]> results;
-        if (userEmail != null) {
+        if (hasUserSearchCondition(userEmail, userName, userPhone)) {
             List<String> userIds = ajgMemberAssetDetailsRepository.findUserIdsByEmailPrefix(
                 userEmail,
                 userName,
@@ -110,6 +110,10 @@ public class AjgMemberAssetDetailsService {
             return null;
         }
         return value.trim();
+    }
+
+    private boolean hasUserSearchCondition(String userEmail, String userName, String userPhone) {
+        return userEmail != null || userName != null || userPhone != null;
     }
     
     private MemberAssetDetailsResponseDto mapToDto(Object[] row) {
@@ -177,31 +181,26 @@ public class AjgMemberAssetDetailsService {
         try {
             log.info("TS 지급 처리: {}, 금액: {}, 사유: {}", userId, amount, reason);
 
-            if (idempotencyKey != null && !idempotencyKey.trim().isEmpty()) {
-                String normalizedKey = idempotencyKey.trim();
-                int insertedLogs = userCmLogRepository.insertPaymentLogWithIdempotencyKey(
-                    adminUserId,
-                    userId,
-                    amount,
-                    reason,
-                    normalizedKey
-                );
+            // 멱등키는 컨트롤러에서 필수 검증됨(없으면 400). 방어적 재확인.
+            if (idempotencyKey == null || idempotencyKey.trim().isEmpty()) {
+                throw new IllegalStateException("멱등키 누락: " + userId);
+            }
+            String normalizedKey = idempotencyKey.trim();
+            int insertedLogs = userCmLogRepository.insertPaymentLogWithIdempotencyKey(
+                adminUserId,
+                userId,
+                amount,
+                reason,
+                normalizedKey
+            );
 
-                if (insertedLogs == 0) {
-                    int existingLogs = userCmLogRepository.countPaymentLogByIdempotencyKey(userId, normalizedKey);
-                    if (existingLogs > 0) {
-                        log.info("이미 처리된 지급 요청 스킵: userId={}, idempotencyKey={}", userId, normalizedKey);
-                        return new PaymentResult(userId, true, "이미 처리된 요청");
-                    }
-                    throw new IllegalStateException("거래 내역 기록 실패: " + userId);
+            if (insertedLogs == 0) {
+                int existingLogs = userCmLogRepository.countPaymentLogByIdempotencyKey(userId, normalizedKey);
+                if (existingLogs > 0) {
+                    log.info("이미 처리된 지급 요청 스킵: userId={}, idempotencyKey={}", userId, normalizedKey);
+                    return new PaymentResult(userId, true, "이미 처리된 요청");
                 }
-
-                int updatedRows = userCmRepository.increaseCmDepositByUserId(userId, amount);
-                if (updatedRows != 1) {
-                    throw new IllegalStateException("회원 CM 잔액 갱신 실패: " + userId);
-                }
-
-                return new PaymentResult(userId, true, "처리 완료");
+                throw new IllegalStateException("거래 내역 기록 실패: " + userId);
             }
 
             int updatedRows = userCmRepository.increaseCmDepositByUserId(userId, amount);
@@ -209,10 +208,6 @@ public class AjgMemberAssetDetailsService {
                 throw new IllegalStateException("회원 CM 잔액 갱신 실패: " + userId);
             }
 
-            int insertedLogs = userCmLogRepository.insertPaymentLog(adminUserId, userId, amount, reason);
-            if (insertedLogs != 1) {
-                throw new IllegalStateException("거래 내역 기록 실패: " + userId);
-            }
             return new PaymentResult(userId, true, "처리 완료");
         } catch (Exception e) {
             log.error("TS 지급 처리 중 오류: {}", e.getMessage(), e);
@@ -224,39 +219,29 @@ public class AjgMemberAssetDetailsService {
         try {
             log.info("TS 회수 처리: {}, 금액: {}, 사유: {}", userId, amount, reason);
 
-            // 멱등 키가 있으면: 로그 INSERT(UNIQUE) 먼저 → 중복이면 잔액 갱신 스킵 (지급과 동일 패턴)
-            if (idempotencyKey != null && !idempotencyKey.trim().isEmpty()) {
-                String normalizedKey = idempotencyKey.trim();
-                int insertedLogs = userCmLogRepository.insertCollectionLogWithIdempotencyKey(
-                    adminUserId, userId, amount, reason, normalizedKey
-                );
+            // 멱등키는 컨트롤러에서 필수 검증됨(없으면 400). 방어적 재확인.
+            // 로그 INSERT(UNIQUE) 먼저 → 중복이면 잔액 갱신 스킵 (지급과 동일 패턴)
+            if (idempotencyKey == null || idempotencyKey.trim().isEmpty()) {
+                throw new IllegalStateException("멱등키 누락: " + userId);
+            }
+            String normalizedKey = idempotencyKey.trim();
+            int insertedLogs = userCmLogRepository.insertCollectionLogWithIdempotencyKey(
+                adminUserId, userId, amount, reason, normalizedKey
+            );
 
-                if (insertedLogs == 0) {
-                    int existingLogs = userCmLogRepository.countCollectionLogByIdempotencyKey(userId, normalizedKey);
-                    if (existingLogs > 0) {
-                        log.info("이미 처리된 회수 요청 스킵: userId={}, idempotencyKey={}", userId, normalizedKey);
-                        return true;
-                    }
-                    throw new IllegalStateException("회수 거래 내역 기록 실패: " + userId);
+            if (insertedLogs == 0) {
+                int existingLogs = userCmLogRepository.countCollectionLogByIdempotencyKey(userId, normalizedKey);
+                if (existingLogs > 0) {
+                    log.info("이미 처리된 회수 요청 스킵: userId={}, idempotencyKey={}", userId, normalizedKey);
+                    return true;
                 }
-
-                int updatedRows = userCmRepository.decreaseCmWithdrawalByUserId(userId, amount);
-                if (updatedRows != 1) {
-                    throw new IllegalStateException("회원 CM 회수 갱신 실패: " + userId);
-                }
-                return true;
+                throw new IllegalStateException("회수 거래 내역 기록 실패: " + userId);
             }
 
             int updatedRows = userCmRepository.decreaseCmWithdrawalByUserId(userId, amount);
             if (updatedRows != 1) {
                 throw new IllegalStateException("회원 CM 회수 갱신 실패: " + userId);
             }
-
-            int insertedLogs = userCmLogRepository.insertCollectionLog(adminUserId, userId, amount, reason);
-            if (insertedLogs != 1) {
-                throw new IllegalStateException("회수 거래 내역 기록 실패: " + userId);
-            }
-
             return true;
         } catch (Exception e) {
             log.error("TS 회수 처리 중 오류: {}", e.getMessage());

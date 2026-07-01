@@ -106,6 +106,11 @@ public class AjgMemberAssetDetailsController {
                 return ResponseEntity.badRequest().body(Map.of("success", false, "message", "지급 금액(amount)은 0보다 커야 합니다."));
             }
 
+            // 멱등키 필수: 키 없으면 멱등 보호 없이 중복 지급 가능 → 거부
+            if (idempotencyKey == null || idempotencyKey.trim().isEmpty()) {
+                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Idempotency-Key 헤더가 필요합니다."));
+            }
+
             if (members == null || members.isEmpty()) {
                 return ResponseEntity.badRequest().body(Map.of("success", false, "message", "처리할 회원 목록이 필요합니다."));
             }
@@ -172,6 +177,11 @@ public class AjgMemberAssetDetailsController {
 
             if (amount <= 0) {
                 return ResponseEntity.badRequest().body(Map.of("success", false, "message", "회수 금액(amount)은 0보다 커야 합니다."));
+            }
+
+            // 멱등키 필수: 키 없으면 멱등 보호 없이 중복 회수 가능 → 거부
+            if (idempotencyKey == null || idempotencyKey.trim().isEmpty()) {
+                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Idempotency-Key 헤더가 필요합니다."));
             }
 
             if (members == null || members.isEmpty()) {

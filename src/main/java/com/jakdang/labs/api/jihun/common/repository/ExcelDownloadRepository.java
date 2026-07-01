@@ -92,9 +92,9 @@ public interface ExcelDownloadRepository extends JpaRepository<UserCmLog, Long> 
             us.name as user_name,
             us.phone as user_phone,
             s.store_name as store_name,
-            (c.user_cm_deposit - c.user_cm_withdrawal) as user_cm_current,
-            (c.user_cmp_deposit - c.user_cmp_withdrawal) as user_cmp_current,
-            (c.user_cash_deposit - c.user_cash_withdrawal) as user_cash_current
+            (c.user_cm_deposit + c.user_cm_withdrawal) as user_cm_current,
+            (c.user_cmp_deposit + c.user_cmp_withdrawal) as user_cmp_current,
+            (c.user_cash_deposit + c.user_cash_withdrawal) as user_cash_current
         FROM user_tesseris u
         LEFT JOIN users us ON u.users_id = us.id
         LEFT JOIN user_cm c ON u.user_index = c.user_cm_index
