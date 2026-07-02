@@ -46,9 +46,9 @@ JMeter는 GUI로 시나리오를 만들고, 부하 실행은 CLI(non-GUI)로 수
 | 대용량 다운로드 컬럼 동적화 | DONE | 그리드가 컬럼 선택·순서 결정, registry 단일 소스(라벨·값·화이트리스트) |
 | 다운로드 예외/엣지케이스 점검 | DONE | 읽기전용 안전성 + 연결끊김 정리 확인, 한계 3종 문서화 |
 | 다운로드 추가 성능최적화 | STOPPED(문서화) | DB 조인 floor 7.17s 실측, sub-10s는 비동기 job이 정답 → 확장경로 |
-| 거래 내역 N+1 | BACKLOG | 쿼리 카운트로 확정 후 진행 |
-| 날짜 필터 파싱 | BACKLOG | 기존 grid/export 공통 선재 버그 |
-| 현황 export 1:N 조인 중복 위험 | BACKLOG | 로컬 시드에서는 미발생, 쿼리 1:1 접기 후보 |
+| 날짜 필터 파싱 | DONE | parser가 date-only 허용(start=00:00:00/end=23:59:59.999999999), grid+export 공통 수정 |
+| 거래 내역 N+1 | DONE | grid=fetch join으로 N+1 없음, export 쿼리에 `usersId` fetch join 추가로 제거 |
+| 현황 export 1:N 조인 중복 위험 | RESOLVED | light-query가 store/suggestion/temp 조인 제거 → 코드상 소멸(코드 변경 없음) |
 
 완료:
 
@@ -67,11 +67,11 @@ JMeter는 GUI로 시나리오를 만들고, 부하 실행은 CLI(non-GUI)로 수
 - 다운로드 추가 성능최적화는 EXPLAIN/COUNT 실측(DB 조인 floor 7.17s)으로 상한을 확인하고 중단 결정. sub-10s는 비동기 export job 방향이라 확장경로로 문서화.
 - 다운로드 예외/엣지케이스 코드 감사 완료: 읽기전용 tx라 데이터 오염 0, 연결 끊김/브라우저 종료 시 커넥션 정상 반환. 남은 한계 3종(스트림 도중 예외 시 조용한 잘림 / SPA 이동 시 XHR 미취소 / 동시 다운로드 커넥션 점유)은 희박·비치명으로 문서화.
 
-남음 (확정 스코프, 우선순위 순):
+확정 스코프 3종 — 전부 완료 (2026-07-02):
 
-1. **날짜 필터 파싱** — 프론트 `yyyy-MM-dd`와 백엔드 `yyyy-MM-dd HH:mm:ss` 파서가 맞지 않아 날짜 필터가 grid/export 양쪽에서 조용히 무시됨. 프론트가 `00:00:00`/`23:59:59`를 붙이거나 백엔드 파서가 date-only도 허용. 작고 실이득 커서 1순위.
-2. **거래 내역 N+1 확인** — `memberaccount` 조회에서 실제 N+1을 쿼리 카운트로 먼저 확정. 나면 fetch join/DTO projection. 검증 전이라 이력서 제외 중.
-3. **현황 export 1:N 조인 안정화** — `store`/`suggestion_user`가 1:N이면 `user_index` 키셋 경계에서 중복 행 유실 가능(로컬 시드엔 미발생). 상세 쿼리를 `user_index` 기준 `GROUP BY`/`ANY_VALUE`로 1행화.
+1. **날짜 필터 파싱** — DONE. 백엔드 parser를 date-only 허용으로 수정(start=`atStartOfDay`, end=`LocalTime.MAX`). 단일 shared parser라 grid 검색과 export가 동시 해결. 단위테스트 5개 통과, opus 리뷰 clean.
+2. **거래 내역 N+1** — DONE. grid 검색은 두 홉 `LEFT JOIN FETCH`로 이미 N+1 없음; export 쿼리(`findBySearchCriteriaWithLikeForExport`)만 `usersId` fetch가 빠져 행당 2 lazy load가 있었음 → fetch join 추가(grid repo 패턴 미러)로 제거. LEFT 의미(param 가드)·행수 불변식 리뷰 확인.
+3. **현황 export 1:N 조인** — RESOLVED(코드 변경 없음). light-export-query 리팩토링이 `store`/`suggestion_user`/`temporary_regular_master` 1:N 조인을 이미 제거해 Finding A 리스크가 코드상 소멸. changelog에 resolved 표기.
 
 스코프 제외 (이 포트폴리오에서 진행하지 않음):
 

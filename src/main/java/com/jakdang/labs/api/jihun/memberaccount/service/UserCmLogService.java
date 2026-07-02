@@ -382,8 +382,8 @@ public class UserCmLogService {
         }
         
         // 날짜 파라미터를 LocalDateTime으로 변환
-        LocalDateTime startDateTime = parseDateTime(searchRequest.getUserCmLogCreateTimeStart());
-        LocalDateTime endDateTime = parseDateTime(searchRequest.getUserCmLogCreateTimeEnd());
+        LocalDateTime startDateTime = parseStartDateTime(searchRequest.getUserCmLogCreateTimeStart());
+        LocalDateTime endDateTime = parseEndDateTime(searchRequest.getUserCmLogCreateTimeEnd());
         
         log.info("처리된 검색 파라미터 - triggerEmail: {}, partyEmail: {}, partyName: {}, startDate: {}, endDate: {}", 
                 triggerUserEmail, partyUserEmail, partyUserName, startDateTime, endDateTime);
@@ -434,8 +434,8 @@ public class UserCmLogService {
             userRoleIndex,       // trigger role
             userRoleIndex2,      // party role
             userCmLogValueTypeIndex,
-            parseDateTime(startDateStr),
-            parseDateTime(endDateStr),
+            parseStartDateTime(startDateStr),
+            parseEndDateTime(endDateStr),
             userCmLogPaymentIndex,
             userCmLogTransactionTypeIndex,
             lastId,
@@ -924,24 +924,42 @@ public class UserCmLogService {
      * 날짜 문자열을 LocalDateTime으로 변환
      * 
      * 목적: 프론트엔드에서 전달받은 날짜 문자열을 LocalDateTime으로 변환하여 사용
-     * 
+     *
      * 특징:
      * - 빈 문자열이나 null일 경우 null 반환
-     * - 형식이 맞지 않으면 예외 발생
-     * - 형식: "yyyy-MM-dd HH:mm:ss"
-     * 
+     * - "yyyy-MM-dd HH:mm:ss" 형식과 "yyyy-MM-dd"(date-only, <input type="date"> 대응) 형식을 모두 지원
+     * - date-only인 경우 시작 필터는 00:00:00으로, 종료 필터는 23:59:59.999999999로 보정하여
+     *   종료일 하루 전체가 포함되도록 처리
+     * - 형식이 맞지 않으면 null 반환
+     *
      * @param dateString 변환할 날짜 문자열
      * @return 변환된 LocalDateTime 객체 또는 null
      */
-    private LocalDateTime parseDateTime(String dateString) {
+    private LocalDateTime parseStartDateTime(String dateString) {
+        return parseDateTime(dateString, false);
+    }
+
+    private LocalDateTime parseEndDateTime(String dateString) {
+        return parseDateTime(dateString, true);
+    }
+
+    private LocalDateTime parseDateTime(String dateString, boolean endOfDay) {
         if (dateString == null || dateString.trim().isEmpty()) {
             return null;
         }
-        
+
+        String s = dateString.trim();
         try {
-            return LocalDateTime.parse(dateString, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+            return LocalDateTime.parse(s, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        } catch (DateTimeParseException ignore) {
+            // fall through to date-only 형식 시도
+        }
+
+        try {
+            java.time.LocalDate d = java.time.LocalDate.parse(s); // ISO yyyy-MM-dd
+            return endOfDay ? d.atTime(java.time.LocalTime.MAX) : d.atStartOfDay();
         } catch (DateTimeParseException e) {
-            log.warn("날짜 문자열 파싱 중 오류 발생 - dateString: {}, 예외: {}", dateString, e.getMessage());
+            log.warn("날짜 문자열 파싱 실패 - dateString: {}, 예외: {}", dateString, e.getMessage());
             return null;
         }
     }

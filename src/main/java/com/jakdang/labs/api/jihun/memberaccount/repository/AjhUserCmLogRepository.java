@@ -274,15 +274,17 @@ public interface AjhUserCmLogRepository extends JpaRepository<UserCmLog, Long> {
         @Query("""
                         SELECT DISTINCT ucl FROM UserCmLog ucl
                         LEFT JOIN FETCH ucl.userIndexEventTrigger etu
+                        LEFT JOIN FETCH etu.usersId etuUser
                         LEFT JOIN FETCH ucl.userIndexEventParty epu
+                        LEFT JOIN FETCH epu.usersId epuUser
                         WHERE (:triggerUserEmail IS NULL OR :triggerUserEmail = '' OR
-                               etu.usersId.email LIKE CONCAT('%', :triggerUserEmail, '%') OR
-                               etu.usersId.id LIKE CONCAT('%', :triggerUserEmail, '%'))
+                               etuUser.email LIKE CONCAT('%', :triggerUserEmail, '%') OR
+                               etuUser.id LIKE CONCAT('%', :triggerUserEmail, '%'))
                           AND (:partyUserEmail IS NULL OR :partyUserEmail = '' OR
-                               epu.usersId.email LIKE CONCAT('%', :partyUserEmail, '%') OR
-                               epu.usersId.id LIKE CONCAT('%', :partyUserEmail, '%'))
+                               epuUser.email LIKE CONCAT('%', :partyUserEmail, '%') OR
+                               epuUser.id LIKE CONCAT('%', :partyUserEmail, '%'))
                           AND (:partyUserName IS NULL OR :partyUserName = '' OR
-                               epu.usersId.name LIKE CONCAT('%', :partyUserName, '%'))
+                               epuUser.name LIKE CONCAT('%', :partyUserName, '%'))
                           AND (:triggerRoleIndex IS NULL OR :triggerRoleIndex = 0 OR etu.userRoleIndex = :triggerRoleIndex)
                           AND (:partyRoleIndex IS NULL OR :partyRoleIndex = 0 OR epu.userRoleIndex = :partyRoleIndex)
                           AND (:valueTypeIndex IS NULL OR :valueTypeIndex = 0 OR ucl.userCmLogValueTypeIndex = :valueTypeIndex)

@@ -720,6 +720,8 @@ AI 출력:
 - **날짜 필터 선재 버그:** 프론트는 `<input type="date">`의 `yyyy-MM-dd`를 그대로 전송하는데, 백엔드 `parseDateTime`은 `yyyy-MM-dd HH:mm:ss`를 기대 → 파싱 실패 시 null 반환 → 날짜 필터가 grid 검색·export 양쪽에서 조용히 드롭됨. 이번 export 기능이 만든 게 아니라 기존 grid도 동일(export는 grid와 일관되게 동작). 수정안: 프론트가 `00:00:00`/`23:59:59`를 붙이거나, 백엔드 파서가 date-only도 허용.
 - **현황 export 키셋 + 곱셈 조인 잠재 위험(최종리뷰 finding A, follow-up):** 현황 export는 `user_index` 단일 키셋인데, 상세 쿼리가 `store`/`suggestion_user`를 `DISTINCT`/`GROUP BY` 없이 LEFT JOIN한다. 한 `user_index`가 여러 store/suggestion을 가지면 같은 키의 행이 여러 개 나오고, 그 중복 행이 5000행 배치 경계를 걸치면 다음 배치의 `user_index < :lastUserIndex`가 해당 유저를 통째로 제외 → 남은 중복 행이 유실될 수 있다. 현재 로컬 시드에선 `store`/`suggestion_user`가 비어 있어 1:1이라 미발생(B4에서 10099/10000 정확 일치로 확인). 그리드 조회(`findMemberAssetDetails`)도 동일한 비그룹 조인이라 export는 그리드와 동일 형태를 유지(plan의 "그리드 미러" 원칙)하기로 하고 수정은 보류. 근본 해결: 상세 쿼리를 `user_index` 기준 1:1로 접기(GROUP BY + `ANY_VALUE`) — count가 이미 distinct user 기준이라 의미도 일치. 내역 export는 유니크 PK(`userCmLogIndex`) 키셋이라 무관.
 
+> **RESOLVED (2026-07-02):** 이후 light-export-query 리팩토링이 `store`/`suggestion_user`/`temporary_regular_master` 1:N 조인을 export 경로에서 전부 제거해 이 위험은 코드상 소멸했다. 현재 `findMemberAssetDetailsForExport`의 조인은 `users`/`user_cm`/`user_role`뿐(전부 1:1/N:1). 상세는 아래 "2026-07-02: 남은 백로그 3종 처리" 참고.
+
 ---
 
 ## 부록: 용어 정리 (대용량 다운로드 관련 · 직접 공부용)
@@ -1158,3 +1160,38 @@ AI 출력 / 설계:
 최종 판단:
 
 - 현재 구조는 읽기 전용 + 연결 끊김 시 깨끗한 정리로 안전성은 확보됨. 남은 한계 3종은 희박하거나 비치명이며, 근본 해결은 비동기 export job 방향과 함께 확장 경로로 둔다.
+
+### 2026-07-02: 남은 백로그 3종 처리 (날짜필터 / 내역 N+1 / 현황 export 1:N)
+
+내 입력:
+
+- 남은 작업을 날짜필터, 거래 내역 N+1, 현황 export 1:N 조인 3종으로 확정하고, 서브에이전트로 조사→구현→리뷰를 진행해 통합 요청.
+
+진행 방식:
+
+- 조사(explorer×3, sonnet) 병렬 → 구현(implementer, sonnet) → 리뷰(code-reviewer, opus). 셋 다 결과를 코드/EXPLAIN 근거로 검증.
+
+#### 1. 날짜 필터 파싱 (실제 버그, 수정)
+
+- 원인: `UserCmLogService.parseDateTime`가 strict `yyyy-MM-dd HH:mm:ss`만 파싱. 프론트 `<input type="date">`는 `yyyy-MM-dd`(시간 없음)를 보내 `DateTimeParseException` → catch 후 null 반환 → 날짜 조건절이 조용히 누락. grid 검색과 CSV/ZIP export가 같은 parser를 공유해 양쪽에서 필터가 드롭됐다.
+- 수정: parser를 `parseStartDateTime`/`parseEndDateTime` + `parseDateTime(String, boolean endOfDay)`로 분리. full 포맷은 그대로, date-only는 start→`atStartOfDay()`(00:00:00) / end→`atTime(LocalTime.MAX)`(23:59:59.999999999). end를 하루 끝으로 잡아야 `<= :endDate`가 그날 전체를 포함한다(무조건 00:00:00로 하면 end 당일이 통째로 제외되는 오류). `searchUserCmLogs`/`findForExport`의 start/end 호출부를 각각 교체.
+- 검증: reflection 기반 단위테스트(full/ date-only start·end 경계/null/garbage) 5개 통과. 리뷰(opus)에서 start·end 미스왑, 비교연산자 `>=`/`<=` 포함, 하위호환 확인.
+- 현황(memberassetdetails)은 날짜 검색 필터 자체가 없어 무관.
+
+#### 2. 거래 내역 N+1 (grid 없음, export 수정)
+
+- grid 검색(`AjhUserCmLogSearchRepository.search`)은 `userIndexEventTrigger`/`Party`와 그 `usersId`(UserEntity)까지 두 홉을 `LEFT JOIN FETCH`로 다 초기화 → N+1 없음.
+- export(`AjhUserCmLogRepository.findBySearchCriteriaWithLikeForExport`)는 첫 홉(`UserTesseris`)만 fetch하고 `usersId`(이메일/이름)는 미fetch → `convertToDto`가 행마다 `getUsersId().getEmail()/getName()`을 호출해 트리거/상대방 각각 lazy load = 행당 최대 2쿼리 N+1. 스트리밍 export라 행수만큼 증폭.
+- 수정: export 쿼리에 `LEFT JOIN FETCH etu.usersId etuUser` + `LEFT JOIN FETCH epu.usersId epuUser` 추가하고 WHERE를 fetch 별칭(`etuUser.email` 등)으로 재작성 — grid search repo 패턴을 그대로 미러. 전부 to-one 연관이라 keyset `LIMIT` 페이지네이션과 안전.
+- 검증: 리뷰(opus)에서 JPQL 유효성(별칭 선언·문법), LEFT 의미 보존(모든 fetch-별칭 WHERE 조건이 `:param IS NULL OR ...`로 가드되어 필터 부재 시 INNER로 퇴화하지 않음 → 행 누락 없음, `export rows == search totalElements` 불변식 유지), 타 쿼리 미변경 확인. JPQL은 컴파일타임 검증이 안 되므로 서버 기동/첫 호출 시 최종 확인 필요(작동 중인 search repo와 구조 동일).
+
+#### 3. 현황 export 1:N 조인 (이미 해결, 코드 변경 없음)
+
+- changelog "Finding A"(현황 export 키셋 + 곱셈 조인 중복행 유실 위험)는 이후 light-export-query 리팩토링에서 `store`/`suggestion_user`/`temporary_regular_master` 1:N 조인이 전부 제거되면서 코드상 소멸했다. 현재 `findMemberAssetDetailsForExport`의 조인은 `users`/`user_cm`/`user_role`뿐이고 전부 `user_index` 기준 1:1/N:1 lookup이며, 해당 컬럼들은 SELECT에서 NULL/상수 리터럴이다. `countForExport`도 유저 단위 단일 카운트라 keyset 단위와 일치한다.
+- 조치: 코드 변경 없이 Finding A를 resolved로 표기.
+
+반영 상태:
+
+- 백엔드 `compileJava compileTestJava test` BUILD SUCCESSFUL. `UserCmLogServiceTest` 5/5, `CsvExportWriterTest` 2/2, `ExcelDownloadServiceTest` 4/4.
+- 리뷰(opus) verdict clean(차단 0). 테스트 end 경계 오라클을 구현 표현(`LocalTime.MAX`) 대신 명시 상수로 강화.
+- 서버 재시작 후 내역 날짜필터 적용 검색·export, 내역 export 정상 동작(N+1 감소)은 사용자 브라우저 테스트로 최종 확인 예정.
