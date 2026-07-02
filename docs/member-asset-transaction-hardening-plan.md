@@ -290,14 +290,12 @@ WHERE user_cm_index = :userIndex
 
 #### 7. N+1 / fetch join
 
-상태: 백로그.
+상태: 완료 (2026-07-02).
 
 - 회원 자산 검색은 단일 native 쿼리 중심이라 N+1 대상이 아니다.
-- 거래 내역 조회(`memberaccount`)는 아직 쿼리 카운트로 N+1을 확정하지 않았다.
-- 다음 단계에서 실제 호출 로그/쿼리 수를 보고 DTO projection, fetch join, Map 재사용 중 선택한다.
-
-- 회원 자산 검색은 단일 native 쿼리 → N+1 아님.
-- 거래 내역 조회(`memberaccount`)에서 엔티티 연관 지연로딩 N+1 위치를 쿼리 카운트로 확정 후 fetch join 적용.
+- 거래 내역 조회(`memberaccount`) grid 검색(`AjhUserCmLogSearchRepository.search`)은 두 홉 `LEFT JOIN FETCH`로 이미 N+1이 없음을 코드로 확인했다.
+- export 전용 쿼리(`findBySearchCriteriaWithLikeForExport`)만 `usersId`(UserEntity: 이메일/이름) fetch가 빠져 `convertToDto`가 행당 최대 2 lazy load를 유발 → fetch join 추가(grid repo 패턴 미러)로 제거했다.
+- to-one 연관만 fetch-join이라 keyset `LIMIT` 페이지네이션과 안전하고, WHERE param 가드로 LEFT 의미를 보존해 행 누락이 없다(라이브 curl에서 search totalElements == export 행수 확인).
 
 #### 8. 엑셀 조회 안정화
 
@@ -333,12 +331,12 @@ export 컬럼 동적화(그리드 미러):
 
 #### 9. 후속 백로그
 
-상태: 보류.
+상태: 3종 완료(2026-07-02), 1종 확장경로.
 
-- 거래 내역 조회 N+1 여부 확인: 현재 이력서 핵심 개선 항목은 아니며, 쿼리 카운트로 먼저 확정한다.
-- 날짜 필터 파싱: 프론트 date-only 입력과 백엔드 DateTime 파서를 맞춰 grid/export 양쪽 필터 누락을 막는다.
-- 현황 export 1:N 조인 안정화: `store`/`suggestion_user` 조인이 중복 행을 만들 수 있으므로, 필요 시 `user_index` 기준 `GROUP BY`/`ANY_VALUE` 등으로 1행화한다.
-- 부분매칭 검색 고도화: `%keyword%` 정책을 유지하면서 더 빠른 검색이 필요하면 MySQL FULLTEXT ngram 또는 Elasticsearch 도입을 별도 설계로 검토한다.
+- 거래 내역 조회 N+1: DONE. grid는 N+1 없음(fetch join), export 쿼리에 `usersId` fetch join 추가로 제거. 라이브 검증.
+- 날짜 필터 파싱: DONE. 백엔드 parser가 date-only 허용(start=00:00:00 / end=23:59:59.999999999). grid/export 공통 해결, 라이브 검증(불가능 범위 → 0).
+- 현황 export 1:N 조인 안정화: RESOLVED. light-export-query 리팩토링이 `store`/`suggestion_user`/`temporary_regular_master` 조인을 이미 제거해 코드상 소멸(코드 변경 없음).
+- 부분매칭 검색 고도화: `%keyword%` 정책을 유지하면서 더 빠른 검색이 필요하면 MySQL FULLTEXT ngram 또는 Elasticsearch 도입을 별도 설계로 검토한다. (미도입, 확장 경로)
 
 ## Phase 3. Re-Test
 
@@ -375,7 +373,7 @@ export 컬럼 동적화(그리드 미러):
 - 거래 내역 검색/다운로드의 날짜 필터가 프론트 date-only 입력과 백엔드 파서 포맷 불일치로 조용히 무시되던 버그를 재현·수정하고, export 전용 쿼리의 연관 엔티티 N+1(행당 lazy load)을 fetch join으로 제거해 검색 결과와 export 행 수 일치를 라이브로 검증
 ```
 
-위 문장 중 거래 내역 N+1은 아직 검증 전이므로 이력서에 포함하지 않는다.
+거래 내역 N+1(export)과 날짜 필터는 2026-07-02에 수정·라이브 검증 완료되어 이력서 후보에 포함한다(위 마지막 문장).
 
 ## Latest Positioning
 
@@ -392,9 +390,12 @@ export 컬럼 동적화(그리드 미러):
 - 조회 성능 개선: `%keyword%` 정책 유지, Deferred Join, QueryDSL 동적 count
 - 대용량 다운로드: CSV/ZIP 스트리밍, 키셋 export, batch 30,000, 필터 정합성, 그리드 기준 컬럼 동적화(registry 단일 소스)
 
+보조로 둘 항목:
+
+- 거래 내역 날짜 필터 정합성 + export N+1 제거: 수정·라이브 검증 완료(메인은 아니지만 이력서 보조 근거)
+
 전면에 두지 않을 항목:
 
-- 거래 내역 N+1: 아직 검증 전
 - FULLTEXT/ES: 도입하지 않음, 확장 경로
 - 비동기 export job/S3: 도입하지 않음, 운영 확장 경로
 
