@@ -738,3 +738,58 @@ AI 출력:
   - CSV: 순수 텍스트, 스트리밍 자연스럽고 행 한계 없음, 서식 없음.
   - Apache POI: 자바 엑셀 라이브러리. `XSSF`=xlsx를 메모리에 통째로(대용량 OOM 위험). `SXSSF`=스트리밍 xlsx, "슬라이딩 윈도우"(최근 N행만 힙에 두고 오래된 행은 임시 디스크로 flush)로 메모리 상수 유지. 서식이 꼭 필요할 때의 대안.
 - **FULLTEXT ngram 인덱스 / Elasticsearch:** 부분매칭(`%kw%`)을 인덱스로 빠르게 하려면 n-gram 토크나이저 + 역색인이 필요(MySQL FULLTEXT ngram, ES의 analyzer가 같은 계열). 지금은 미도입 → contains 풀스캔 감수, 확장 경로로 남김.
+
+### 2026-07-02: 진행도 문서 최신화
+
+내 입력:
+
+- 프로젝트 진행도와 문서를 최신화 요청.
+
+정리:
+
+- `member-asset-transaction-hardening-plan.md`의 Current Status를 2026-07-02 기준으로 갱신.
+- 완료 항목을 지급/회수 lost update, 멱등성, 트랜잭션 롤백, 검색 병목, CSV/ZIP export로 재분류.
+- 남은 항목을 거래 내역 N+1 확인, 날짜 필터 파싱, 현황 export 1:N 조인 안정화, 부분매칭 검색 확장 경로로 분리.
+- `docs/evidence/README.md`에 현재 evidence 상태와 후속 evidence 후보를 추가.
+
+최종 판단:
+
+- 현재 이력서/포트폴리오 메인 주제는 `회원 자산/거래 기능 안정화 및 고도화`로 유지한다.
+- 검증 완료 항목은 이력서 후보에 포함 가능하다.
+- 거래 내역 N+1, 날짜 필터, 현황 export 1:N 조인 안정화는 아직 검증 전 또는 후속 백로그로 둔다.
+
+### 2026-07-02: CSV export 1M 성능 재측정 및 UI 상태 분리
+
+내 입력:
+
+- 1M 데이터 기준으로 CSV 다운로드가 실제로 끝나는지 확인하고, 다운로드 중 그리드 조회 화면이 가려지는 문제를 해결 요청.
+
+변경:
+
+- `StreamingResponseBody` 응답이 30초/10분 타임아웃에 걸리는 문제를 확인하고 MVC async timeout을 조정.
+- Actuator metrics를 추가해 heap, Hikari active/pending, CPU, thread를 수집.
+- 회원 자산 현황 CSV export에서 그리드 표시 컬럼 기준으로 컬럼을 축소하고, export 쿼리의 불필요한 store/temp/bank 계열 조회를 제거.
+- export batch size를 `5000 -> 50000`으로 조정.
+- 프론트의 회원 자산 현황/내역 화면에서 조회용 `loading`과 엑셀 다운로드용 `excelDownloading`을 분리해, 다운로드 중 DataGrid overlay가 기존 데이터를 가리지 않도록 수정.
+
+검증:
+
+```text
+target: 회원 자산 현황 CSV 전체 다운로드
+db_row_count: 1,000,000
+http_code: 200
+csv_data_rows: 1,000,000
+time_starttransfer: 9.22s
+time_total: 99.92s
+file_size: 110.1MB
+heap_peak: 627MB
+hikari_active_max: 1
+hikari_pending_max: 0
+evidence: docs/evidence/2026-07-02-csv-export-1m-after-batch50000
+```
+
+최종 판단:
+
+- 현재 병목은 커넥션풀 고갈이 아니다. Hikari pending은 0이고 active는 1로 유지된다.
+- 이번 개선은 메모리 절감보다 처리량 개선 효과가 크다. 이전 10분 timeout/부분 CSV 상태에서 1M 전체 다운로드 완료 상태로 개선됐다.
+- 더 줄이려면 다음 단계는 export 쿼리의 남은 조인/컬럼 비용 측정, batch size 추가 실험, 또는 비동기 export job으로 사용자 요청 점유 시간을 분리하는 방향이다.

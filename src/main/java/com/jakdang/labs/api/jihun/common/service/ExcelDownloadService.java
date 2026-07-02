@@ -31,37 +31,36 @@ import java.util.function.Supplier;
 public class ExcelDownloadService {
 
     public static final int MAX_ROWS_PER_FILE = 1_000_000; // 엑셀 한계 1,048,576 아래
-    private static final int EXPORT_BATCH_SIZE = 5000;
+    private static final int EXPORT_BATCH_SIZE = 50000;
 
     private final AjgMemberAssetDetailsService memberAssetDetailsService;
     private final UserCmLogService userCmLogService;
 
     // 현황 CSV 컬럼 정의 (헤더 ↔ 값 1:1, 순서 = 출력 순서)
     private static final List<Column<MemberAssetDetailsResponseDto>> ASSET_COLUMNS = List.of(
-        new Column<>("사용자번호",     MemberAssetDetailsResponseDto::getUserIndex),
-        new Column<>("사용자ID",       d -> notBlank(d.getUserEmail()) ? d.getUserEmail() : d.getUserId()),
-        new Column<>("사용자역할",     MemberAssetDetailsResponseDto::getUserRoleKorNm),
-        new Column<>("사용자이름",     MemberAssetDetailsResponseDto::getUserName),
-        new Column<>("사용자전화번호", MemberAssetDetailsResponseDto::getUserPhone),
-        new Column<>("가맹점명",       MemberAssetDetailsResponseDto::getStoreName),
-        new Column<>("TS현재잔액",     MemberAssetDetailsResponseDto::getUserCmCurrent),
-        new Column<>("CMP현재잔액",    MemberAssetDetailsResponseDto::getUserCmpCurrent),
-        new Column<>("현금현재잔액",   MemberAssetDetailsResponseDto::getUserCashCurrent)
+        new Column<>("순번",       MemberAssetDetailsResponseDto::getUserIndex),
+        new Column<>("아이디",     d -> notBlank(d.getUserEmail()) ? d.getUserEmail() : d.getUserId()),
+        new Column<>("이름",       MemberAssetDetailsResponseDto::getUserName),
+        new Column<>("전화번호",   MemberAssetDetailsResponseDto::getUserPhone),
+        new Column<>("등급",       MemberAssetDetailsResponseDto::getUserRoleKorNm),
+        new Column<>("보유 TS",    MemberAssetDetailsResponseDto::getUserCmCurrent),
+        new Column<>("등록일",     MemberAssetDetailsResponseDto::getRegistrationDate)
     );
 
     // 내역 CSV 컬럼 정의
     private static final List<Column<UserCmLogResponseDto>> ACCOUNT_COLUMNS = List.of(
-        new Column<>("거래번호",     UserCmLogResponseDto::getUserCmLogIndex),
-        new Column<>("TS",           UserCmLogResponseDto::getUserCmLogValue),
-        new Column<>("거래사유",     UserCmLogResponseDto::getUserCmLogReason),
-        new Column<>("거래시간",     UserCmLogResponseDto::getUserCmLogCreateTime),
-        new Column<>("쿠폰금액",     UserCmLogResponseDto::getUserCouponValue),
-        new Column<>("요청자이메일", UserCmLogResponseDto::getEventTriggerUserEmail),
-        new Column<>("요청자역할",   UserCmLogResponseDto::getEventTriggerUserRole),
-        new Column<>("상대방이메일", UserCmLogResponseDto::getEventPartyUserEmail),
-        new Column<>("상대방이름",   UserCmLogResponseDto::getEventPartyUserName),
-        new Column<>("상대방역할",   UserCmLogResponseDto::getEventPartyUserRole),
-        new Column<>("거래유형",     UserCmLogResponseDto::getTransactionTypeName)
+        new Column<>("순번",           UserCmLogResponseDto::getUserCmLogIndex),
+        new Column<>("FROM 등급",      UserCmLogResponseDto::getEventTriggerUserRole),
+        new Column<>("FROM ID",        UserCmLogResponseDto::getEventTriggerUserEmail),
+        new Column<>("TO 등급",        UserCmLogResponseDto::getEventPartyUserRole),
+        new Column<>("TO ID",          UserCmLogResponseDto::getEventPartyUserEmail),
+        new Column<>("TO 이름",        UserCmLogResponseDto::getEventPartyUserName),
+        new Column<>("거래 유형",      UserCmLogResponseDto::getTransactionTypeName),
+        new Column<>("금액",           UserCmLogResponseDto::getUserCmLogValue),
+        new Column<>("사용 금액",      UserCmLogResponseDto::getUserCmLogValue),
+        new Column<>("쿠폰 사용 금액", UserCmLogResponseDto::getUserCouponValue),
+        new Column<>("사유",           UserCmLogResponseDto::getUserCmLogReason),
+        new Column<>("발생일",         UserCmLogResponseDto::getUserCmLogCreateTime)
     );
 
     // ===== 현황 =====

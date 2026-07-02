@@ -14,6 +14,21 @@ server:
       enabled: true
       force: true
 
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
+  endpoint:
+    health:
+      show-details: never
+  health:
+    mail:
+      enabled: false
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
 spring:
   application:
     name: ERP-project-backend
@@ -34,6 +49,10 @@ spring:
       charset: UTF-8
       enabled: true
       force: true
+
+  mvc:
+    async:
+      request-timeout: 10m
 
   # ??? ??
   messages:

@@ -2,6 +2,18 @@
 
 개선 전(before) / 후(after) 측정 근거를 **항목별 폴더**로 저장한다. 폴더명: `YYYY-MM-DD-<item>-<before|after>`.
 
+## Current Evidence Status (2026-07-02)
+
+| category | status | note |
+| --- | --- | --- |
+| 지급/회수 동시성 | DONE | lost update 재현 및 원자적 UPDATE 개선 검증 |
+| 멱등성 | DONE | 중복 요청 1회 반영, 같은 key 다른 요청 409 차단, TTL 검증 |
+| 부분 쓰기 롤백 | DONE | 잔액 UPDATE 이후 실패 시 잔액/로그 동시 롤백 |
+| 회원 자산 검색 | DONE | 1M 기준 before/after 수치 확보. 이후 `%keyword%` 정책 유지로 prefix evidence는 폐기 |
+| CSV/ZIP export | DONE | 1M CSV 전체 다운로드 `99.92s`, HTTP 200, heap peak 627MB, Hikari pending 0 |
+| 거래 내역 N+1 | BACKLOG | 아직 evidence 없음. 쿼리 카운트로 먼저 확정 필요 |
+| 날짜 필터 파싱 | BACKLOG | 기존 grid/export 공통 선재 버그. evidence 생성 전 |
+
 ## Phase 1 Before 항목
 
 | item | 폴더 | 상태 |
@@ -13,7 +25,15 @@
 | payment idempotency (지급 중복 요청) | `2026-06-29-idempotency-payment-after` | DONE — 개선 확인 (같은 key 2회 요청, deposit +1000, log 1건, key 1건) |
 | payment idempotency fingerprint (같은 key 다른 요청 차단) | `2026-06-30-idempotency-fingerprint-after` | DONE — 개선 확인 (같은 key로 amount 1000 성공 후 amount 5000 재사용 시 HTTP 409, deposit 101000, log 1건, request_fingerprint 64, TTL active) |
 | partial write / rollback | `2026-06-29-partial-write-rollback` | DONE — 잔액 UPDATE 후 강제 실패 시 deposit/log 모두 롤백 확인, 검증용 hook 제거 |
-| excel large query | (후순위) | - |
+| excel/csv large export | `docs/superpowers/plans/2026-07-01-excel-large-export-streaming.md`, `docs/hardening-change-history.md`, `2026-07-02-csv-export-1m-after-batch50000` | DONE — CSV/ZIP 스트리밍, 키셋 export, 필터 정합성, 1M 전체 다운로드 검증 완료 |
+
+## Backlog Evidence Candidates
+
+| item | expected evidence |
+| --- | --- |
+| memberaccount N+1 check | Hibernate SQL log/query count, endpoint response, before/after summary if improved |
+| date filter parsing | grid search vs export with date-only input, before/after row count |
+| memberassetdetails export 1:N join safety | seed 1:N store/suggestion data, export row count vs search count |
 
 각 폴더 표준 구성: `summary.md`, `test-plan.jmx`(JMeter면), `result.jtl`, `html-report/`, `*.sql`, `*-result.txt`, `run-command.txt`.
 

@@ -29,7 +29,23 @@ Tesseris ERP의 회원 자산/거래 기능을 이력서에 쓸 수 있는 수�
 
 JMeter는 GUI로 시나리오를 만들고, 부하 실행은 CLI(non-GUI)로 수행한다. Apache JMeter 공식 문서도 부하 테스트는 GUI가 아니라 CLI 모드를 사용하라고 안내한다.
 
-## Current Status (2026-06-30)
+## Current Status (2026-07-02)
+
+진행도 요약:
+
+| area | status | evidence |
+| --- | --- | --- |
+| 지급 lost update | DONE | before/after JMeter + DB 검증 |
+| 회수 lost update | DONE | before/after JMeter + DB 검증 |
+| 지급/회수 API 구조 통합 | DONE | `members[]`, `amount`, `reason` 기반 |
+| 잔액/거래 로그 트랜잭션 정합성 | DONE | 강제 실패 hook 검증 후 제거 |
+| 멱등성 1차/2차 | DONE | idempotency key, 요청 내용 검증값, TTL 24h |
+| 회원 자산 현황 검색 병목 | DONE | 1M 기준 JMeter/EXPLAIN 기반 개선 |
+| 검색 정책 정리 | DONE | `%keyword%` 유지, Deferred Join/count 분리 적용 |
+| 대용량 다운로드 | DONE | CSV/ZIP 스트리밍, 키셋 export, 필터 정합성 확인 |
+| 거래 내역 N+1 | BACKLOG | 쿼리 카운트로 확정 후 진행 |
+| 날짜 필터 파싱 | BACKLOG | 기존 grid/export 공통 선재 버그 |
+| 현황 export 1:N 조인 중복 위험 | BACKLOG | 로컬 시드에서는 미발생, 쿼리 1:1 접기 후보 |
 
 완료:
 
@@ -42,12 +58,14 @@ JMeter는 GUI로 시나리오를 만들고, 부하 실행은 CLI(non-GUI)로 수
 - 같은 key로 다른 금액을 재사용하는 요청은 HTTP 409로 차단됨을 API/DB로 검증.
 - 잔액 UPDATE 이후 실패 시 잔액/로그가 함께 롤백되는지 검증.
 - 회원 자산 검색 count 병목 개선 완료: 1M JMeter 기준 avg 4,887.74ms -> 21.56ms, p95 6,951ms -> 29ms.
+- 대용량 엑셀 다운로드는 XLSX 생성 대신 CSV/ZIP 스트리밍 방식으로 개선 완료.
+- 미선택 전체 다운로드가 현재 검색 필터를 무시하던 문제를 수정하고, 현황/내역 모두 검색 결과 건수와 export 데이터 행 수 일치 확인.
 
 남음:
 
-- `api/jihun/common` 엑셀 다운로드 대용량 조회 안정화.
-- `ExcelDownloadRepository.java`에 남은 계산식 변경분 검토.
 - 거래 내역 조회(`memberaccount`) N+1은 아직 개선 항목으로 확정하지 않았고, 쿼리 카운트로 먼저 확인해야 한다.
+- 날짜 필터는 프론트 `yyyy-MM-dd`와 백엔드 `yyyy-MM-dd HH:mm:ss` 파서가 맞지 않아 조용히 무시될 수 있다. 기존 grid/export 공통 선재 버그로 분리한다.
+- 현황 export는 현재 로컬 시드에서는 정확하지만, `store`/`suggestion_user`가 1:N이면 `user_index` 키셋 경계에서 중복 행 유실 가능성이 있다. 상세 쿼리를 `user_index` 기준 1:1로 접는 후속 개선 후보로 둔다.
 
 현재 evidence 색인은 `docs/evidence/README.md`를 기준으로 한다.
 
@@ -259,7 +277,7 @@ WHERE user_cm_index = :userIndex
 
 #### 7. N+1 / fetch join
 
-상태: 미확정.
+상태: 백로그.
 
 - 회원 자산 검색은 단일 native 쿼리 중심이라 N+1 대상이 아니다.
 - 거래 내역 조회(`memberaccount`)는 아직 쿼리 카운트로 N+1을 확정하지 않았다.
@@ -270,14 +288,27 @@ WHERE user_cm_index = :userIndex
 
 #### 8. 엑셀 조회 안정화
 
-상태: 남은 작업.
+상태: 완료.
 
-- 현재 작업트리에 `ExcelDownloadRepository.java` 변경분이 남아 있다.
-- 먼저 이 변경이 의도된 계산식 수정인지 확인한다.
-- 이후 대용량 조회 before를 측정하고, 페이지 단위 조회/streaming/SXSSF/비동기 생성 여부를 결정한다.
+- XLSX/POI 방식이 아니라 CSV/ZIP 스트리밍 방식으로 개선했다.
+- `StreamingResponseBody`와 재사용 CSV writer를 사용해 전체 데이터를 메모리에 적재하지 않고 배치 단위로 내려보낸다.
+- export 전용 키셋 페이징 쿼리로 깊은 OFFSET 스캔을 피한다.
+- 총건수가 파일당 한계(100만 행)를 넘으면 ZIP 안에 `part_1.csv`, `part_2.csv`처럼 고정행수로 분할한다.
+- 기존 3만 건 하드캡을 제거했다.
+- 미선택 전체 다운로드가 그리드 검색 필터를 무시하던 문제를 수정했다.
+- 현황/내역 모두 검색 결과 `totalElements`와 export CSV 데이터 행 수가 일치함을 curl로 확인했다.
 
-- API 기준 대용량 조회 병목만 1차 확인. 전체 XLSX 생성은 후순위.
-- 페이지 단위 유지, size 상한, 비동기 파일 생성은 별도 단계로 분리.
+- CSV 선택 이유: 1M+ 다운로드의 핵심은 셀 서식이 아니라 스트리밍 안정성이며, 신규 의존성 없이 구현 가능하다.
+- 비동기 export job + 오브젝트 스토리지 방식은 운영 초대용량 확장 경로로 남긴다.
+
+#### 9. 후속 백로그
+
+상태: 보류.
+
+- 거래 내역 조회 N+1 여부 확인: 현재 이력서 핵심 개선 항목은 아니며, 쿼리 카운트로 먼저 확정한다.
+- 날짜 필터 파싱: 프론트 date-only 입력과 백엔드 DateTime 파서를 맞춰 grid/export 양쪽 필터 누락을 막는다.
+- 현황 export 1:N 조인 안정화: `store`/`suggestion_user` 조인이 중복 행을 만들 수 있으므로, 필요 시 `user_index` 기준 `GROUP BY`/`ANY_VALUE` 등으로 1행화한다.
+- 부분매칭 검색 고도화: `%keyword%` 정책을 유지하면서 더 빠른 검색이 필요하면 MySQL FULLTEXT ngram 또는 Elasticsearch 도입을 별도 설계로 검토한다.
 
 ## Phase 3. Re-Test
 
@@ -310,9 +341,31 @@ WHERE user_cm_index = :userIndex
 - Idempotency-Key, 요청 내용 검증값, TTL 기반 멱등 설계를 적용해 같은 key 중복 지급은 1회만 반영하고, 같은 key의 다른 요청 재사용은 HTTP 409로 차단
 - 잔액 변경과 거래 로그 저장을 단일 트랜잭션으로 묶어 잔액 UPDATE 이후 예외 발생 시 부분 쓰기 0 확인
 - 회원 자산 검색에서 `%keyword%` 정책은 유지하되, 사용자 후보 선조회 후 상세 조인을 수행하는 Deferred Join 패턴과 QueryDSL 동적 count로 1M JMeter 기준 avg 4,887.74ms -> 21.56ms, p95 6,951ms -> 29ms 확인
+- 회원 자산 현황/내역 대용량 다운로드를 CSV/ZIP 스트리밍과 export 전용 키셋 페이징으로 개선해 3만 건 제한을 제거하고, 검색 필터 기준 export 행 수 일치 확인
 ```
 
-위 문장 중 엑셀 다운로드와 거래 내역 N+1은 아직 검증 전이므로 이력서에 포함하지 않는다.
+위 문장 중 거래 내역 N+1은 아직 검증 전이므로 이력서에 포함하지 않는다.
+
+## Latest Positioning
+
+현재 이 프로젝트의 이력서/포트폴리오 메인 주제는 다음으로 정리한다.
+
+```text
+기존 팀 프로젝트의 회원 자산/거래 기능을 분석해 지급/회수 정합성, 멱등성, 조회 병목, 대용량 다운로드를 재현-개선-검증한 안정화 및 고도화 경험
+```
+
+전면에 둘 항목:
+
+- 지급/회수 lost update 제거: 원자적 UPDATE + 트랜잭션 경계
+- 멱등성 설계: Idempotency-Key + 요청 내용 검증값 + TTL
+- 조회 성능 개선: `%keyword%` 정책 유지, Deferred Join, QueryDSL 동적 count
+- 대용량 다운로드: CSV/ZIP 스트리밍, 키셋 export, 필터 정합성
+
+전면에 두지 않을 항목:
+
+- 거래 내역 N+1: 아직 검증 전
+- FULLTEXT/ES: 도입하지 않음, 확장 경로
+- 비동기 export job/S3: 도입하지 않음, 운영 확장 경로
 
 ## Official References
 

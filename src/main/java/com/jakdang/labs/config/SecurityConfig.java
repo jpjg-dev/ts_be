@@ -73,6 +73,12 @@ public class SecurityConfig {
             "/v3/api-docs/**"
     };
 
+    public static final String[] ACTUATOR_URLS = {
+            "/actuator/health",
+            "/actuator/metrics",
+            "/actuator/metrics/**"
+    };
+
     public static final String[] GET_PUBLIC_URLS = {
             "/api/posts",
             "/api/posts/comments/*",
@@ -163,6 +169,7 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                         .requestMatchers(PUBLIC_URLS).permitAll()
                         .requestMatchers(SWAGGER_URLS).permitAll()
+                        .requestMatchers(HttpMethod.GET, ACTUATOR_URLS).permitAll()
                         .requestMatchers(HttpMethod.GET, GET_PUBLIC_URLS).permitAll()
                         .requestMatchers(HttpMethod.POST, POST_PUBLIC_URLS).permitAll()
                         .requestMatchers("/api/master/**").hasAnyRole("ADMIN", "TEACHER")

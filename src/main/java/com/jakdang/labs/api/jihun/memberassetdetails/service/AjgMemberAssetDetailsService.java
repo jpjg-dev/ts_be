@@ -174,7 +174,7 @@ public class AjgMemberAssetDetailsService {
         dto.setUserJumin(row[14] != null ? (String) row[14] : null);
         dto.setSuggestionUserId(row[15] != null ? (String) row[15] : null);
         dto.setSuggestionUserName(row[16] != null ? (String) row[16] : null);
-        dto.setTemporaryStoreCashValue(row[17] != null ? (String) row[17] : "0");
+        dto.setTemporaryStoreCashValue(row[17] != null ? String.valueOf(row[17]) : "0");
         
         return dto;
     }

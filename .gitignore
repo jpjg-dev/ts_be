@@ -44,3 +44,7 @@ src/main/generated/
 # src/main/resources/application.properties
 
 .env
+
+# Large local evidence artifacts. Keep summaries/metrics in Git instead.
+docs/evidence/**/*.csv
+!docs/evidence/**/*metrics.csv
