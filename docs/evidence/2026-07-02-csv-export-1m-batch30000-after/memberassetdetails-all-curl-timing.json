@@ -1,0 +1,8 @@
+{
+  "http_code": 200,
+  "csv_data_rows": 1000000,
+  "time_starttransfer": 0.793340,
+  "time_total": 12.675559,
+  "downloaded_size": 110098963,
+  "content_type": "text/csv;charset=UTF-8"
+}

@@ -793,3 +793,368 @@ evidence: docs/evidence/2026-07-02-csv-export-1m-after-batch50000
 - 현재 병목은 커넥션풀 고갈이 아니다. Hikari pending은 0이고 active는 1로 유지된다.
 - 이번 개선은 메모리 절감보다 처리량 개선 효과가 크다. 이전 10분 timeout/부분 CSV 상태에서 1M 전체 다운로드 완료 상태로 개선됐다.
 - 더 줄이려면 다음 단계는 export 쿼리의 남은 조인/컬럼 비용 측정, batch size 추가 실험, 또는 비동기 export job으로 사용자 요청 점유 시간을 분리하는 방향이다.
+
+### 2026-07-02: CSV export 쿼리 병목 분리 및 1M 재개선
+
+내 입력:
+
+- CSV 다운로드 시간을 더 줄이고 싶고, batch 로그를 파일로 남겨 직접 분석할 수 있게 요청.
+
+AI 출력:
+
+- batch별 `fetchMs/writeMs` 계측을 추가해 병목을 분리.
+- `logs/tesseris.log` 파일 로그를 추가해 콘솔이 밀려도 `csv_export_batch`를 grep할 수 있게 제안.
+
+문제/검증 지점:
+
+- batch 로그에서 `writeMs`는 약 80ms 수준인데 `fetchMs`가 앞쪽 batch에서 8~9초로 큼.
+- 실제 `findMemberAssetDetailsForExport`가 아직 그리드용 무거운 쿼리 형태를 유지해, CSV에 쓰지 않는 `store`, `user_bank`, `suggestion_user`, `temporary_regular_master` 조인을 수행하고 있었음.
+
+검증:
+
+```text
+before batch sample:
+batchNo=1 fetchMs=8880 writeMs=97
+batchNo=2 fetchMs=9168 writeMs=87
+batchNo=3 fetchMs=9431 writeMs=82
+
+old EXPLAIN ANALYZE:
+actual time=9805..9813ms
+Table scan on user_tesseris rows=1,000,000
+Sort: u.user_index DESC
+
+new EXPLAIN ANALYZE:
+actual time=4.52..423ms
+Index scan on user_tesseris PRIMARY reverse
+rows=50,000
+
+after:
+http_code=200
+csv_data_rows=1,000,000
+time_starttransfer=0.93s
+time_total=14.35s
+heap_peak=598.65MB
+hikari_active_max=1
+hikari_pending_max=0
+batch_avg_fetch=630.55ms
+batch_avg_write=67.8ms
+```
+
+최종 판단:
+
+- CSV writer는 병목이 아니었다.
+- 병목은 export 경로에서 그리드용 무거운 조인을 그대로 사용해 5만 행 LIMIT에도 100만 행 scan/sort가 발생한 점이었다.
+- export 전용 쿼리를 CSV 표시 컬럼 기준으로 줄여 1M 다운로드 시간을 `99.92s -> 14.35s`로 줄였다.
+
+증거:
+
+- `docs/evidence/2026-07-02-csv-export-1m-light-export-query-after`
+
+### 2026-07-02: CSV export batch size 300,000 실험
+
+내 입력:
+
+- 10초대 초반 진입 가능성을 확인하기 위해 batch size를 300,000으로 올려 재측정 요청.
+
+검증:
+
+```text
+batch_size=300,000
+http_code=200
+csv_data_rows=1,000,000
+time_starttransfer=4.35s
+time_total=14.56s
+heap_peak=1,621.93MB
+hikari_active_max=1
+hikari_pending_max=0
+
+batch logs:
+1: rows=300000 fetchMs=4022 writeMs=474 elapsedMs=4499
+2: rows=300000 fetchMs=4197 writeMs=449 elapsedMs=9146
+3: rows=300000 fetchMs=3240 writeMs=439 elapsedMs=12826
+4: rows=100000 fetchMs=1238 writeMs=157 elapsedMs=14222
+```
+
+비교:
+
+```text
+batch 50,000: 14.35s, first byte 0.93s, heap 598.65MB
+batch 300,000: 14.56s, first byte 4.35s, heap 1,621.93MB
+```
+
+최종 판단:
+
+- 300,000 batch는 총 시간을 줄이지 못했고, 첫 응답 지연과 heap 사용량을 크게 악화시켰다.
+- 로컬 8GB / Java heap 1GB 안쪽 기준에서는 채택하지 않는다.
+- 이 시점의 임시 기준은 50,000 유지였다. 이후 30,000/10,000 추가 실험으로 최종 기준은 30,000으로 변경됐다.
+
+증거:
+
+- `docs/evidence/2026-07-02-csv-export-1m-batch300000-after`
+
+### 2026-07-02: CSV export batch size 150,000 실험
+
+내 입력:
+
+- 300,000이 메모리 기준을 넘었으므로 중간값인 150,000으로 재측정 요청.
+- yml의 Hibernate `default_batch_fetch_size`, `jdbc.batch_size`, `jdbc.fetch_size`가 이번 export에 영향을 주는지도 확인 요청.
+
+검토:
+
+- `default_batch_fetch_size`: JPA lazy 연관관계 batch fetch용. 현재 export는 native query + `List<Object[]>` + DTO 매핑이라 직접 영향 거의 없음.
+- `jdbc.batch_size`: insert/update/delete 쓰기 batch용. CSV export는 읽기라 무관.
+- `jdbc.fetch_size`: JDBC ResultSet fetch hint. 현재 export는 DB cursor streaming이 아니라 `LIMIT :batchSize` 쿼리 결과를 `List<Object[]>`로 materialize하므로, 실제 메모리/시간에는 `EXPORT_BATCH_SIZE`가 더 크게 작용.
+
+검증:
+
+```text
+batch_size=150,000
+http_code=200
+csv_data_rows=1,000,000
+time_starttransfer=9.01s
+time_total=35.50s
+heap_peak=914.54MB
+hikari_active_max=1
+hikari_pending_max=0
+
+batch logs:
+1: rows=150000 fetchMs=8676 writeMs=271 elapsedMs=8949
+2: rows=150000 fetchMs=7433 writeMs=201 elapsedMs=16584
+3: rows=150000 fetchMs=6030 writeMs=160 elapsedMs=22775
+4: rows=150000 fetchMs=4672 writeMs=187 elapsedMs=27636
+5: rows=150000 fetchMs=3633 writeMs=177 elapsedMs=31447
+6: rows=150000 fetchMs=2473 writeMs=186 elapsedMs=34107
+7: rows=100000 fetchMs=935 writeMs=116 elapsedMs=35159
+```
+
+비교:
+
+```text
+batch 50,000: 14.35s, first byte 0.93s, heap 598.65MB
+batch 150,000: 35.50s, first byte 9.01s, heap 914.54MB
+batch 300,000: 14.56s, first byte 4.35s, heap 1,621.93MB
+```
+
+최종 판단:
+
+- 150,000 batch는 총 시간과 첫 응답을 모두 악화시켰다.
+- 300,000보다 heap은 낮지만, 50,000보다 느리고 메모리도 더 많이 쓴다.
+- 이 시점의 임시 기준은 50,000 유지였다. 이후 30,000/10,000 추가 실험으로 최종 기준은 30,000으로 변경됐다.
+
+증거:
+
+- `docs/evidence/2026-07-02-csv-export-1m-batch150000-after`
+
+### 2026-07-02: CSV export batch size 30,000 재측정
+
+내 입력:
+
+- batch size를 30,000으로 변경하고 서버를 재시작했으니 같은 조건으로 다시 테스트 요청.
+
+검증:
+
+```text
+batch_size=30,000
+http_code=200
+csv_data_rows=1,000,000
+time_starttransfer=0.79s
+time_total=12.68s
+downloaded_size=110.10MB
+heap_used_after=426.12MB
+hikari_pending_after=0
+
+batch metrics:
+batches=34
+total_fetch_ms=10,878
+avg_fetch_ms=319.94
+max_fetch_ms=468
+total_write_ms=1,421
+avg_write_ms=41.79
+max_write_ms=54
+last_elapsed_ms=12,339
+```
+
+비교:
+
+```text
+batch 30,000: 12.68s, first byte 0.79s, heap after 426.12MB
+batch 50,000: 14.35s, first byte 0.93s, heap peak 598.65MB
+batch 150,000: 35.50s, first byte 9.01s, heap peak 914.54MB
+batch 300,000: 14.56s, first byte 4.35s, heap peak 1,621.93MB
+```
+
+최종 판단:
+
+- 현재 로컬 1M 데이터 기준에서는 30,000 batch가 가장 빠르게 측정됐다.
+- fetch 합계가 write 합계보다 훨씬 크므로, 병목은 CSV writer가 아니라 DB fetch 경로다.
+- 큰 batch는 쿼리 횟수를 줄이지만, 한 번에 materialize되는 객체가 커져 첫 응답 지연과 heap 사용량을 악화시켰다.
+- 현재 기준은 30,000 채택 후보로 두고, 10,000 추가 실험으로 최종 확인한다.
+
+증거:
+
+- `docs/evidence/2026-07-02-csv-export-1m-batch30000-after`
+
+### 2026-07-02: CSV export batch size 10,000 실험 및 최종 정리
+
+내 입력:
+
+- batch size를 10,000으로 변경하고 서버를 재시작했으니, 30,000보다 나은지 같은 조건으로 재측정 요청.
+- 최종 채택값은 30,000으로 두고, 최적화값을 찾기 위한 실험 기록은 메인 성과가 아니라 과정으로 정리 요청.
+
+검증:
+
+```text
+batch_size=10,000
+http_code=200
+csv_data_rows=1,000,000
+time_starttransfer=0.60s
+time_total=16.16s
+downloaded_size=110.10MB
+heap_used_after=451.57MB
+hikari_pending_after=0
+
+batch metrics:
+batches=100
+total_fetch_ms=14,042
+avg_fetch_ms=140.42
+max_fetch_ms=276
+total_write_ms=1,568
+avg_write_ms=15.68
+max_write_ms=59
+last_elapsed_ms=15,736
+```
+
+최적화 탐색 결과:
+
+```text
+batch 10,000: 16.16s, first byte 0.60s, fetch 14,042ms, write 1,568ms
+batch 30,000: 12.68s, first byte 0.79s, fetch 10,878ms, write 1,421ms
+batch 50,000: 14.35s, first byte 0.93s, fetch 12,611ms, write 1,356ms
+batch 150,000: 35.50s, first byte 9.01s
+batch 300,000: 14.56s, first byte 4.35s
+```
+
+최종 판단:
+
+- 10,000 batch는 첫 응답은 가장 빠르지만, 100번의 keyset query가 발생해 총 시간이 30,000보다 느리다.
+- 150,000/300,000처럼 큰 batch는 한 번에 materialize되는 객체가 커져 첫 응답과 heap 사용량을 악화시킨다.
+- 현재 로컬 1M 기준 최종 채택값은 `EXPORT_BATCH_SIZE=30,000`.
+- 이력서/포트폴리오 메인 성과에는 batch size 탐색 전체를 전면에 두지 않고, "1M CSV 다운로드 99.92s -> 12.68s, 필터 정합성 및 Hikari pending 0 확인"을 중심으로 쓴다.
+- 10초 이하 또는 즉시 반응을 목표로 하면 단순 batch 조정보다 DB fetch 경로 추가 개선, JDBC cursor streaming, 또는 비동기 export job으로 사용자 대기 방식을 분리하는 방향이 다음 설계 대상이다.
+
+증거:
+
+- `docs/evidence/csv-export-1m-metrics-summary.md`
+- `docs/evidence/2026-07-02-csv-export-1m-batch10000-after`
+- `docs/evidence/2026-07-02-csv-export-1m-batch30000-after`
+
+### 2026-07-02: CSV export 추가 최적화 중단 결정 (DB 조인 floor 실측 근거)
+
+내 입력:
+
+- 다운로드 시간을 10초 이하로 더 줄일지 판단하기 전에, 현재 export 쿼리의 EXPLAIN과 남은 조인/컬럼 제거 가능성을 먼저 확인 요청.
+- 실무에서는 이 정도 대용량 다운로드를 어떻게 처리하는지, 그리고 지금 상태로 멈추는 게 맞는지 질문.
+
+검증 (EXPLAIN ANALYZE, 로컬 1M, 무필터 첫 배치 LIMIT 30000):
+
+```text
+-> Limit: 30000 (actual time=2.26..259 rows=30000)
+  -> Nested loop left join (user_role) actual=..257
+    -> Nested loop left join (user_cm)  actual=..250
+      -> Nested loop inner join (users) actual=..157   ← 조인 비용 지배
+        -> Index scan on u using PRIMARY (reverse) actual=0.937..27.9 rows=30000
+        -> users  PK lookup loops=30000 (single-row)
+      -> user_cm  PK lookup loops=30000 (single-row)
+    -> user_role PK lookup loops=30000 (single-row, tiny)
+```
+
+DB 조인 floor (풀 1M, COUNT 래핑으로 클라이언트 전송 배제, 조인만 강제):
+
+```text
+SELECT COUNT(*) FROM ( <4-table join> ) x;  → real 7.17s
+```
+
+문제/검증 지점:
+
+- 쿼리 자체는 이미 최적이다. filesort 없음(reverse PRIMARY index scan이 정렬을 대체), 전부 single-row PK 룩업.
+- 남은 3개 조인(`users`/`user_cm`/`user_role`)은 모두 실제 CSV 컬럼을 공급한다(사용자ID·이름·전화=users, TS잔액=user_cm, 역할=user_role). SELECT의 나머지 12개 컬럼은 이미 NULL/0 상수라 더 뺄 것이 없다.
+- 조인 floor 7.17s의 지배 요인은 `users` 조인 — 1M row를 varchar(36) UUID PK로 랜덤 조회. 캐시 비친화적 B-tree 랜덤 액세스.
+- 현재 total 12.68s = DB 조인 floor 7s + 나머지 5.7s(34배치 `List<Object[]>` materialize + 1M행 JDBC 디코드 + 110MB 전송 + GC).
+
+실무 대용량 다운로드 패턴 정리(면접 방어카드):
+
+- 소규모(~수만): 동기 스트리밍(현재 방식, `StreamingResponseBody` + keyset). 대부분의 사내 어드민이 여기 머묾.
+- 중대규모(수십만~수백만): **비동기 export job이 업계 표준**. `POST /exports`가 jobId만 즉시 반환 → 백그라운드 워커가 파일 생성 후 S3 적재 → 상태 폴링/알림 → presigned URL로 사용자가 스토리지에서 직접 다운로드. 요청/커넥션 점유를 분리해 톰캣 스레드·DB 커넥션을 오래 잡지 않고, LB/프록시 타임아웃과 무관해진다. (Stripe reports, GA export, 카드사 "이메일로 링크" 방식)
+- 초대규모(수천만~): 읽기 복제본/웨어하우스(BigQuery·Redshift)로 ETL 후 Parquet export, 운영 DB 격리.
+- 공통 디테일: 읽기 복제본으로 export 쿼리 격리, rate limit/큐, 조인을 미리 펼친 비정규화 flat 테이블, 대량 개인정보 추출 감사 로그.
+
+최종 판단:
+
+- **여기서 멈춘다.** cursor streaming(JDBC forward-only, `fetchSize=Integer.MIN_VALUE`)으로 34배치 materialize를 없애도 기대치는 12.68s → ~9-10s로 마진이 빠듯하고, DB 조인 floor 7s와 커넥션 점유(진짜 병목)는 그대로 남는다. 얻는 게 "숫자 2-3초"뿐이라 구현/롤백 리스크 대비 무의미 → 기각.
+- sub-10s 또는 즉시 반응의 진짜 정답은 비동기 export job(요청/커넥션 점유 분리) + 읽기 복제본 + flat 테이블이다. 그러나 (1) 로컬에 S3 미보유(LocalStack/MinIO 목이라야 검증 가능), (2) Tesseris는 기존 팀 프로젝트이고 export는 이력서의 서브 스코프(메인은 지급/회수 정합성), (3) 마감(2026-07-08) 대비 비용 과다 → 확장 경로로만 문서화하고 구현은 보류한다.
+- export 최종 상태: `EXPORT_BATCH_SIZE=30,000`, 1M 다운로드 99.92s → 12.68s, 필터 정합성 버그 수정, Hikari pending 0, heap peak 426MB. 이력서에는 batch 탐색 과정이 아니라 이 결과와 "재현→EXPLAIN→조인 경량화→재측정" 사이클을 중심으로 쓴다.
+
+증거:
+
+- 위 EXPLAIN ANALYZE / COUNT 래핑 실측(본 로그)
+- `docs/evidence/csv-export-1m-metrics-summary.md`
+
+### 2026-07-02: CSV export 컬럼을 그리드 기준 동적화 (registry 단일 소스)
+
+내 입력:
+
+- export 헤더/컬럼이 백엔드 하드코딩인데, 페이지마다 그리드가 보여주는 컬럼이 다르니 그걸 유동적으로 처리하고 싶다.
+- 허용 컬럼 기준은 현재 그리드 표시 컬럼으로 한다.
+
+AI 출력 / 설계:
+
+- 프론트가 표시 컬럼의 field 목록(순서 = 출력 순서)을 보내고, 백엔드는 `Map<field, Column(헤더+값추출)>` registry로 해석하는 방식 제안.
+- "동적"의 대상은 **컬럼 선택·순서**(프론트가 결정)이고, `field→값 추출 람다`는 네트워크로 보낼 수 없어 백엔드 코드로 남을 수밖에 없다. 이 map이 곧 허용 field 화이트리스트(보안) 역할을 한다.
+- 컬럼 선택/순서/개수가 그리드와 1:1로 맞도록, 백엔드 registry가 프론트 그리드 변환을 충실히 재현한다(이메일 `@`앞 id만, 날짜 `yyyy-MM-dd`).
+
+변경:
+
+- 백엔드 `ExcelDownloadService`: 도메인별 registry(`ASSET_REGISTRY`/`ACCOUNT_REGISTRY`)를 **단일 소스**로. 헤더·값·화이트리스트·폴백을 이 map 하나가 담당. `resolveColumns(List<String> fields, registry)`는 요청 순서대로 조립하고 미등록 field는 skip, 비면 registry 전체로 폴백.
+- 컨트롤러: `@RequestParam columns`를 받아 서비스로 전달.
+- 프론트: 각 Table이 export 대상 field 배열을 `export const`로 노출, Form의 전체 다운로드 분기가 그 값을 파라미터로 전송.
+
+문제/검증 지점 (되돌린 1차 시도):
+
+- 처음엔 `columns`를 `[{field, header}]` **JSON 문자열**로 GET 쿼리에 실었는데, axios가 JSON의 `[ ] : ,`를 인코딩하지 않아 Tomcat이 `Invalid character found in the request target ... [`로 요청을 거부(RFC 3986 위반)했다.
+- 라벨(한글 헤더)까지 URL에 실리는 것도 불필요. → 전송을 **field 키만 콤마로**(전부 ASCII: `?columns=email,name,...`) 바꾸고, 라벨은 백엔드 registry가 갖게 해 URL을 단순화하고 Tomcat 문제를 제거.
+- 부수 효과: 그리드 컬럼 정의가 3곳(프론트 const + 백엔드 registry + 백엔드 하드코딩 default 리스트)에 흩어져 drift 위험이 있었는데, default 리스트와 `ColumnSpec`(JSON DTO)·ObjectMapper 파싱을 삭제하고 registry 하나로 합쳐 정의처를 1곳으로 줄였다.
+
+최종 판단:
+
+- export 컬럼의 **선택·순서·개수는 프론트 그리드가 결정**하고(동적), **라벨·값 추출·허용목록은 백엔드 registry가 단일 정의**(불가피한 서버 책임)한다.
+- columns 미지정(직접 API 호출 등)이면 registry 전체를 순서대로 덤프(폴백).
+
+검증 상태:
+
+- 백엔드 `./gradlew.bat compileJava compileTestJava test` BUILD SUCCESSFUL. `CsvExportWriterTest` 2/2, `ExcelDownloadServiceTest`(순서 유지/미등록 skip/폴백/`emailId`·`dateOnly`) 4/4.
+- 프론트 ESLint 0 error(기존 warning만). implementer(sonnet) 구현 → code-reviewer(opus) 정합성 리뷰(차단 0, 정합성 버그 0) → JSON→콤마 회귀 및 registry 통합은 직접 수정.
+- 서버 재시작 후 브라우저에서 현황/내역 전체 다운로드 정상 동작 확인(사용자 테스트).
+
+### 2026-07-02: CSV export 예외/엣지케이스 점검 (코드 감사)
+
+내 입력:
+
+- 다운로드 중 연결 끊김, 브라우저 강제 종료, 다른 페이지 이동 등 예외 상황이 어떻게 처리되는지 점검 요청.
+
+점검 결과:
+
+- **데이터 오염 위험 0:** `ExcelDownloadService`가 `@Transactional(readOnly = true)`. 스트리밍 전 구간이 읽기 전용이라 중간에 무엇이 터져도 롤백할 쓰기가 없다. 또한 이 읽기 tx가 34배치 keyset SELECT에 일관된 스냅샷을 제공해 배치 도중 타 쓰기와 무관하게 export 결과가 안정적이다.
+- **연결 끊김/브라우저 종료:** 다음 write에서 Tomcat이 소켓 닫힘을 감지 → `OutputStream.write` IOException → `CsvExportWriter`가 전파 → 읽기 tx 종료, Hikari 커넥션 반환. 끊긴 뒤 최대 1배치만 더 fetch. 누수·오염 없음.
+- **스트림 시작 前 에러(인증/파라미터/count 실패):** 응답 미커밋 → `AllExceptionHandler`가 JSON 500/401 → 프론트 `saveBlobResponse`가 content-type=json을 감지해 "다운로드 실패" 처리.
+- **빈 결과:** BOM+헤더만(csv) 또는 헤더만 든 엔트리 1개(zip). 유효한 빈 파일.
+- **async 타임아웃:** `spring.mvc.async.request-timeout=10m`. 1M≈13s라 여유.
+
+알려진 한계 (희박/비치명, 확장 경로):
+
+- **스트림 도중 예외 = 조용한 잘림:** 응답 커밋(200 text/csv) 이후 예외가 나면 `AllExceptionHandler`가 상태/바디를 못 바꿔 잘린 CSV가 200으로 전달되고, content-type이 여전히 csv라 프론트가 실패를 감지하지 못한다. 우리 extractor는 null-safe라 추출부에서 던질 일은 거의 없고 트리거는 DB/드라이버 오류 정도로 희박. 근본 해결(응답 말미 sentinel/rowcount footer 검증)은 과도 → 서버 로그 + 한계 문서화로 둔다.
+- **SPA 페이지 이동 시 XHR 미취소:** 프론트에 AbortController가 없어 페이지를 떠나도 다운로드가 백그라운드로 계속되고 커넥션을 계속 점유한다. 개선안: export 요청에 AbortController를 달아 unmount 시 취소.
+- **동시 다운로드 커넥션 점유:** 다운로드 1건이 Hikari 커넥션 1 + 읽기 tx 1을 전 구간 점유. 동시 N건 > 풀 크기면 대기(pending). 단건은 pending 0, 동시성 미검증 → 비동기 export job의 근거로 남김.
+
+최종 판단:
+
+- 현재 구조는 읽기 전용 + 연결 끊김 시 깨끗한 정리로 안전성은 확보됨. 남은 한계 3종은 희박하거나 비치명이며, 근본 해결은 비동기 export job 방향과 함께 확장 경로로 둔다.

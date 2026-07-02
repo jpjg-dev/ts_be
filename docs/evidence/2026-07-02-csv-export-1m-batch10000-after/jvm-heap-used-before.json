@@ -1,0 +1,1 @@
+{"name":"jvm.memory.used","description":"The amount of used memory","baseUnit":"bytes","measurements":[{"statistic":"VALUE","value":1.9448504E8}],"availableTags":[{"tag":"application","values":["ERP-project-backend"]},{"tag":"id","values":["G1 Old Gen","G1 Survivor Space","G1 Eden Space"]}]}

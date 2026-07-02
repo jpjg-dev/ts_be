@@ -10,7 +10,7 @@
 | 멱등성 | DONE | 중복 요청 1회 반영, 같은 key 다른 요청 409 차단, TTL 검증 |
 | 부분 쓰기 롤백 | DONE | 잔액 UPDATE 이후 실패 시 잔액/로그 동시 롤백 |
 | 회원 자산 검색 | DONE | 1M 기준 before/after 수치 확보. 이후 `%keyword%` 정책 유지로 prefix evidence는 폐기 |
-| CSV/ZIP export | DONE | 1M CSV 전체 다운로드 `99.92s`, HTTP 200, heap peak 627MB, Hikari pending 0 |
+| CSV/ZIP export | DONE | 1M CSV 전체 다운로드 `99.92s -> 12.68s`, HTTP 200, Hikari pending 0, batch 30,000 채택 |
 | 거래 내역 N+1 | BACKLOG | 아직 evidence 없음. 쿼리 카운트로 먼저 확정 필요 |
 | 날짜 필터 파싱 | BACKLOG | 기존 grid/export 공통 선재 버그. evidence 생성 전 |
 
@@ -25,7 +25,19 @@
 | payment idempotency (지급 중복 요청) | `2026-06-29-idempotency-payment-after` | DONE — 개선 확인 (같은 key 2회 요청, deposit +1000, log 1건, key 1건) |
 | payment idempotency fingerprint (같은 key 다른 요청 차단) | `2026-06-30-idempotency-fingerprint-after` | DONE — 개선 확인 (같은 key로 amount 1000 성공 후 amount 5000 재사용 시 HTTP 409, deposit 101000, log 1건, request_fingerprint 64, TTL active) |
 | partial write / rollback | `2026-06-29-partial-write-rollback` | DONE — 잔액 UPDATE 후 강제 실패 시 deposit/log 모두 롤백 확인, 검증용 hook 제거 |
-| excel/csv large export | `docs/superpowers/plans/2026-07-01-excel-large-export-streaming.md`, `docs/hardening-change-history.md`, `2026-07-02-csv-export-1m-after-batch50000` | DONE — CSV/ZIP 스트리밍, 키셋 export, 필터 정합성, 1M 전체 다운로드 검증 완료 |
+| excel/csv large export | `csv-export-1m-metrics-summary.md`, `2026-07-02-csv-export-1m-batch30000-after` | DONE — CSV/ZIP 스트리밍, 키셋 export, 필터 정합성, 1M 전체 다운로드, export 쿼리 경량화, batch 30,000 채택 |
+
+## Optimization Exploration Records
+
+아래 항목은 최종 성과가 아니라 `EXPORT_BATCH_SIZE` 최적값을 찾기 위한 과정 기록이다.
+
+| item | 폴더 | 판단 |
+| --- | --- | --- |
+| csv batch size 10,000 | `2026-07-02-csv-export-1m-batch10000-after` | TESTED_NOT_ADOPTED — 16.16s, 첫 응답은 빠르지만 batch 100회로 총 시간 악화 |
+| csv batch size 30,000 | `2026-07-02-csv-export-1m-batch30000-after` | ADOPTED — 12.68s, first byte 0.79s, 1M rows |
+| csv batch size 50,000 | `2026-07-02-csv-export-1m-light-export-query-after` | PREVIOUS_BEST — 14.35s |
+| csv batch size 150,000 | `2026-07-02-csv-export-1m-batch150000-after` | TESTED_NOT_ADOPTED — 35.50s, heap 914.54MB로 악화 |
+| csv batch size 300,000 | `2026-07-02-csv-export-1m-batch300000-after` | TESTED_NOT_ADOPTED — 14.56s로 개선 없음, heap 1.62GB로 악화 |
 
 ## Backlog Evidence Candidates
 

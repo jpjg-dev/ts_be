@@ -223,6 +223,8 @@ cloud:
         auto: false
 
 logging:
+  file:
+    name: logs/tesseris.log
   level:
     org:
       springframework:

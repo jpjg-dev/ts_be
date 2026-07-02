@@ -23,6 +23,7 @@ import java.util.zip.ZipOutputStream;
 public final class CsvExportWriter {
 
     private static final String BOM = "﻿";
+    private static final BatchMetricsListener NOOP_LISTENER = metrics -> {};
 
     private CsvExportWriter() {}
 
@@ -31,17 +32,41 @@ public final class CsvExportWriter {
      * @param <T> export 대상 행 타입(DTO)
      */
     public record Column<T>(String header, Function<T, Object> value) {}
+    public record BatchMetrics(int batchNo, int rows, long fetchMillis, long writeMillis, long totalRows) {}
+
+    @FunctionalInterface
+    public interface BatchMetricsListener {
+        void onBatch(BatchMetrics metrics);
+    }
 
     /** 단일 CSV 스트리밍. */
     public static <T> void writeCsv(OutputStream out, List<Column<T>> columns,
             Supplier<List<T>> nextBatch) throws IOException {
+        writeCsv(out, columns, nextBatch, NOOP_LISTENER);
+    }
+
+    /** 단일 CSV 스트리밍 + 배치별 fetch/write 계측. */
+    public static <T> void writeCsv(OutputStream out, List<Column<T>> columns,
+            Supplier<List<T>> nextBatch, BatchMetricsListener metricsListener) throws IOException {
         Writer w = new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8));
         w.write(BOM);
         writeHeader(w, columns);
         List<T> batch;
-        while (!(batch = nextBatch.get()).isEmpty()) {
+        int batchNo = 0;
+        long totalRows = 0;
+        while (true) {
+            long fetchStart = System.nanoTime();
+            batch = nextBatch.get();
+            long fetchMillis = elapsedMillis(fetchStart);
+            if (batch.isEmpty()) break;
+
+            long writeStart = System.nanoTime();
             for (T row : batch) writeRow(w, columns, row);
             w.flush(); // 배치마다 흘려보냄 → 메모리 O(배치)
+            long writeMillis = elapsedMillis(writeStart);
+
+            totalRows += batch.size();
+            metricsListener.onBatch(new BatchMetrics(++batchNo, batch.size(), fetchMillis, writeMillis, totalRows));
         }
         w.flush(); // Writer는 여기서 close하지 않는다(zip/응답 스트림 수명은 호출자 소유)
     }
@@ -49,12 +74,27 @@ public final class CsvExportWriter {
     /** 고정행수 분할 + zip 스트리밍. 각 엔트리 baseFileName_N.csv (각자 BOM+헤더). */
     public static <T> void writeZippedCsv(OutputStream out, List<Column<T>> columns,
             Supplier<List<T>> nextBatch, int maxRowsPerFile, String baseFileName) throws IOException {
+        writeZippedCsv(out, columns, nextBatch, maxRowsPerFile, baseFileName, NOOP_LISTENER);
+    }
+
+    /** 고정행수 분할 + zip 스트리밍 + 배치별 fetch/write 계측. */
+    public static <T> void writeZippedCsv(OutputStream out, List<Column<T>> columns,
+            Supplier<List<T>> nextBatch, int maxRowsPerFile, String baseFileName,
+            BatchMetricsListener metricsListener) throws IOException {
         ZipOutputStream zos = new ZipOutputStream(out, StandardCharsets.UTF_8);
         int fileNo = 0;
         int rowsInFile = 0;
+        int batchNo = 0;
+        long totalRows = 0;
         Writer w = null;
         List<T> batch;
-        while (!(batch = nextBatch.get()).isEmpty()) {
+        while (true) {
+            long fetchStart = System.nanoTime();
+            batch = nextBatch.get();
+            long fetchMillis = elapsedMillis(fetchStart);
+            if (batch.isEmpty()) break;
+
+            long writeStart = System.nanoTime();
             for (T row : batch) {
                 if (w == null || rowsInFile >= maxRowsPerFile) {
                     if (w != null) { w.flush(); zos.closeEntry(); }
@@ -64,6 +104,11 @@ public final class CsvExportWriter {
                 writeRow(w, columns, row);
                 rowsInFile++;
             }
+            if (w != null) w.flush();
+            long writeMillis = elapsedMillis(writeStart);
+
+            totalRows += batch.size();
+            metricsListener.onBatch(new BatchMetrics(++batchNo, batch.size(), fetchMillis, writeMillis, totalRows));
         }
         if (w != null) { w.flush(); zos.closeEntry(); }
         else {
@@ -107,5 +152,9 @@ public final class CsvExportWriter {
             return '"' + s.replace("\"", "\"\"") + '"';
         }
         return s;
+    }
+
+    private static long elapsedMillis(long startNanos) {
+        return (System.nanoTime() - startNanos) / 1_000_000;
     }
 }

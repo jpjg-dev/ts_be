@@ -1,0 +1,16 @@
+metric,value
+http_code,200
+csv_data_rows,1000000
+time_starttransfer_seconds,0.793340
+time_total_seconds,12.675559
+downloaded_size_bytes,110098963
+heap_used_after_bytes,426119136
+hikari_pending_after,0
+batches,34
+total_fetch_ms,10878
+avg_fetch_ms,319.94
+max_fetch_ms,468
+total_write_ms,1421
+avg_write_ms,41.79
+max_write_ms,54
+last_elapsed_ms,12339

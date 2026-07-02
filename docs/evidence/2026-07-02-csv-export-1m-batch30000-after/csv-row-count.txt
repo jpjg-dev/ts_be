@@ -1,0 +1,3 @@
+file_bytes=110098963
+csv_lines=1000001
+csv_data_rows=1000000

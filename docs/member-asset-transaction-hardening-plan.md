@@ -297,9 +297,10 @@ WHERE user_cm_index = :userIndex
 - 기존 3만 건 하드캡을 제거했다.
 - 미선택 전체 다운로드가 그리드 검색 필터를 무시하던 문제를 수정했다.
 - 현황/내역 모두 검색 결과 `totalElements`와 export CSV 데이터 행 수가 일치함을 curl로 확인했다.
+- 회원 자산 현황 1M CSV 기준으로 export 전용 쿼리 경량화와 batch size 30,000 조정 후 `99.92s -> 12.68s`, first byte `9.22s -> 0.79s`를 확인했다.
 
 - CSV 선택 이유: 1M+ 다운로드의 핵심은 셀 서식이 아니라 스트리밍 안정성이며, 신규 의존성 없이 구현 가능하다.
-- 비동기 export job + 오브젝트 스토리지 방식은 운영 초대용량 확장 경로로 남긴다.
+- 10초 이하 또는 즉시 반응이 필요하면 단순 batch size 조정보다 DB fetch 경로 추가 축소, JDBC cursor streaming, 또는 비동기 export job + 오브젝트 스토리지 방식이 다음 확장 경로다.
 
 #### 9. 후속 백로그
 
@@ -341,7 +342,7 @@ WHERE user_cm_index = :userIndex
 - Idempotency-Key, 요청 내용 검증값, TTL 기반 멱등 설계를 적용해 같은 key 중복 지급은 1회만 반영하고, 같은 key의 다른 요청 재사용은 HTTP 409로 차단
 - 잔액 변경과 거래 로그 저장을 단일 트랜잭션으로 묶어 잔액 UPDATE 이후 예외 발생 시 부분 쓰기 0 확인
 - 회원 자산 검색에서 `%keyword%` 정책은 유지하되, 사용자 후보 선조회 후 상세 조인을 수행하는 Deferred Join 패턴과 QueryDSL 동적 count로 1M JMeter 기준 avg 4,887.74ms -> 21.56ms, p95 6,951ms -> 29ms 확인
-- 회원 자산 현황/내역 대용량 다운로드를 CSV/ZIP 스트리밍과 export 전용 키셋 페이징으로 개선해 3만 건 제한을 제거하고, 검색 필터 기준 export 행 수 일치 확인
+- 회원 자산 현황/내역 대용량 다운로드를 CSV/ZIP 스트리밍과 export 전용 키셋 페이징으로 개선해 3만 건 제한을 제거하고, 회원 자산 현황 1M CSV 기준 99.92s -> 12.68s 단축 및 검색 필터 기준 export 행 수 일치 확인
 ```
 
 위 문장 중 거래 내역 N+1은 아직 검증 전이므로 이력서에 포함하지 않는다.
@@ -359,7 +360,7 @@ WHERE user_cm_index = :userIndex
 - 지급/회수 lost update 제거: 원자적 UPDATE + 트랜잭션 경계
 - 멱등성 설계: Idempotency-Key + 요청 내용 검증값 + TTL
 - 조회 성능 개선: `%keyword%` 정책 유지, Deferred Join, QueryDSL 동적 count
-- 대용량 다운로드: CSV/ZIP 스트리밍, 키셋 export, 필터 정합성
+- 대용량 다운로드: CSV/ZIP 스트리밍, 키셋 export, batch 30,000, 필터 정합성
 
 전면에 두지 않을 항목:
 

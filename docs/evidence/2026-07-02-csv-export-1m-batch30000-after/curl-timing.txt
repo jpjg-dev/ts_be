@@ -1,0 +1,8 @@
+http_code=200
+time_namelookup=0.000024
+time_connect=0.000594
+time_starttransfer=0.793340
+time_total=12.675559
+size_download=110098963
+speed_download=8685925
+content_type=text/csv;charset=UTF-8

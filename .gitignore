@@ -45,6 +45,10 @@ src/main/generated/
 
 .env
 
+# Local runtime logs
+logs/
+
 # Large local evidence artifacts. Keep summaries/metrics in Git instead.
 docs/evidence/**/*.csv
 !docs/evidence/**/*metrics.csv
+!docs/evidence/**/csv-export-batch-log.csv
