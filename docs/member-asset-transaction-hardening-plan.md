@@ -67,12 +67,16 @@ JMeter는 GUI로 시나리오를 만들고, 부하 실행은 CLI(non-GUI)로 수
 - 다운로드 추가 성능최적화는 EXPLAIN/COUNT 실측(DB 조인 floor 7.17s)으로 상한을 확인하고 중단 결정. sub-10s는 비동기 export job 방향이라 확장경로로 문서화.
 - 다운로드 예외/엣지케이스 코드 감사 완료: 읽기전용 tx라 데이터 오염 0, 연결 끊김/브라우저 종료 시 커넥션 정상 반환. 남은 한계 3종(스트림 도중 예외 시 조용한 잘림 / SPA 이동 시 XHR 미취소 / 동시 다운로드 커넥션 점유)은 희박·비치명으로 문서화.
 
-남음:
+남음 (확정 스코프, 우선순위 순):
 
-- 거래 내역 조회(`memberaccount`) N+1은 아직 개선 항목으로 확정하지 않았고, 쿼리 카운트로 먼저 확인해야 한다.
-- 날짜 필터는 프론트 `yyyy-MM-dd`와 백엔드 `yyyy-MM-dd HH:mm:ss` 파서가 맞지 않아 조용히 무시될 수 있다. 기존 grid/export 공통 선재 버그로 분리한다.
-- 현황 export는 현재 로컬 시드에서는 정확하지만, `store`/`suggestion_user`가 1:N이면 `user_index` 키셋 경계에서 중복 행 유실 가능성이 있다. 상세 쿼리를 `user_index` 기준 1:1로 접는 후속 개선 후보로 둔다.
-- (선택) 다운로드 예외 한계 완화: 프론트 AbortController(페이지 이동/취소 시 스트림 중단), 스트림 도중 예외의 서버 로그/센티널 검증. 비치명이라 후순위.
+1. **날짜 필터 파싱** — 프론트 `yyyy-MM-dd`와 백엔드 `yyyy-MM-dd HH:mm:ss` 파서가 맞지 않아 날짜 필터가 grid/export 양쪽에서 조용히 무시됨. 프론트가 `00:00:00`/`23:59:59`를 붙이거나 백엔드 파서가 date-only도 허용. 작고 실이득 커서 1순위.
+2. **거래 내역 N+1 확인** — `memberaccount` 조회에서 실제 N+1을 쿼리 카운트로 먼저 확정. 나면 fetch join/DTO projection. 검증 전이라 이력서 제외 중.
+3. **현황 export 1:N 조인 안정화** — `store`/`suggestion_user`가 1:N이면 `user_index` 키셋 경계에서 중복 행 유실 가능(로컬 시드엔 미발생). 상세 쿼리를 `user_index` 기준 `GROUP BY`/`ANY_VALUE`로 1행화.
+
+스코프 제외 (이 포트폴리오에서 진행하지 않음):
+
+- 다운로드 예외 한계 완화(AbortController, 스트림 도중 예외 센티널): 비치명 → 제외.
+- 비동기 export job + S3, FULLTEXT ngram/Elasticsearch: 확장 경로로만 문서화, 도입 안 함.
 
 현재 evidence 색인은 `docs/evidence/README.md`를 기준으로 한다.
 
