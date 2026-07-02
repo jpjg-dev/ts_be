@@ -42,7 +42,10 @@ JMeter는 GUI로 시나리오를 만들고, 부하 실행은 CLI(non-GUI)로 수
 | 멱등성 1차/2차 | DONE | idempotency key, 요청 내용 검증값, TTL 24h |
 | 회원 자산 현황 검색 병목 | DONE | 1M 기준 JMeter/EXPLAIN 기반 개선 |
 | 검색 정책 정리 | DONE | `%keyword%` 유지, Deferred Join/count 분리 적용 |
-| 대용량 다운로드 | DONE | CSV/ZIP 스트리밍, 키셋 export, 필터 정합성 확인 |
+| 대용량 다운로드(CSV/ZIP 스트리밍) | DONE | 키셋 export, 필터 정합성, 1M 99.92s→12.68s |
+| 대용량 다운로드 컬럼 동적화 | DONE | 그리드가 컬럼 선택·순서 결정, registry 단일 소스(라벨·값·화이트리스트) |
+| 다운로드 예외/엣지케이스 점검 | DONE | 읽기전용 안전성 + 연결끊김 정리 확인, 한계 3종 문서화 |
+| 다운로드 추가 성능최적화 | STOPPED(문서화) | DB 조인 floor 7.17s 실측, sub-10s는 비동기 job이 정답 → 확장경로 |
 | 거래 내역 N+1 | BACKLOG | 쿼리 카운트로 확정 후 진행 |
 | 날짜 필터 파싱 | BACKLOG | 기존 grid/export 공통 선재 버그 |
 | 현황 export 1:N 조인 중복 위험 | BACKLOG | 로컬 시드에서는 미발생, 쿼리 1:1 접기 후보 |
@@ -60,12 +63,16 @@ JMeter는 GUI로 시나리오를 만들고, 부하 실행은 CLI(non-GUI)로 수
 - 회원 자산 검색 count 병목 개선 완료: 1M JMeter 기준 avg 4,887.74ms -> 21.56ms, p95 6,951ms -> 29ms.
 - 대용량 엑셀 다운로드는 XLSX 생성 대신 CSV/ZIP 스트리밍 방식으로 개선 완료.
 - 미선택 전체 다운로드가 현재 검색 필터를 무시하던 문제를 수정하고, 현황/내역 모두 검색 결과 건수와 export 데이터 행 수 일치 확인.
+- export 컬럼을 프론트 그리드 기준으로 동적화: 프론트가 표시 컬럼 field 순서를 보내고 백엔드 registry가 라벨·값·화이트리스트를 단일 정의. 하드코딩 default 리스트/JSON DTO를 제거해 정의처를 1곳으로 축소.
+- 다운로드 추가 성능최적화는 EXPLAIN/COUNT 실측(DB 조인 floor 7.17s)으로 상한을 확인하고 중단 결정. sub-10s는 비동기 export job 방향이라 확장경로로 문서화.
+- 다운로드 예외/엣지케이스 코드 감사 완료: 읽기전용 tx라 데이터 오염 0, 연결 끊김/브라우저 종료 시 커넥션 정상 반환. 남은 한계 3종(스트림 도중 예외 시 조용한 잘림 / SPA 이동 시 XHR 미취소 / 동시 다운로드 커넥션 점유)은 희박·비치명으로 문서화.
 
 남음:
 
 - 거래 내역 조회(`memberaccount`) N+1은 아직 개선 항목으로 확정하지 않았고, 쿼리 카운트로 먼저 확인해야 한다.
 - 날짜 필터는 프론트 `yyyy-MM-dd`와 백엔드 `yyyy-MM-dd HH:mm:ss` 파서가 맞지 않아 조용히 무시될 수 있다. 기존 grid/export 공통 선재 버그로 분리한다.
 - 현황 export는 현재 로컬 시드에서는 정확하지만, `store`/`suggestion_user`가 1:N이면 `user_index` 키셋 경계에서 중복 행 유실 가능성이 있다. 상세 쿼리를 `user_index` 기준 1:1로 접는 후속 개선 후보로 둔다.
+- (선택) 다운로드 예외 한계 완화: 프론트 AbortController(페이지 이동/취소 시 스트림 중단), 스트림 도중 예외의 서버 로그/센티널 검증. 비치명이라 후순위.
 
 현재 evidence 색인은 `docs/evidence/README.md`를 기준으로 한다.
 
@@ -302,6 +309,22 @@ WHERE user_cm_index = :userIndex
 - CSV 선택 이유: 1M+ 다운로드의 핵심은 셀 서식이 아니라 스트리밍 안정성이며, 신규 의존성 없이 구현 가능하다.
 - 10초 이하 또는 즉시 반응이 필요하면 단순 batch size 조정보다 DB fetch 경로 추가 축소, JDBC cursor streaming, 또는 비동기 export job + 오브젝트 스토리지 방식이 다음 확장 경로다.
 
+추가 최적화 상한 실측(중단 근거):
+- 무필터 첫 배치(30k) EXPLAIN ANALYZE = 259ms, 전부 single-row PK 룩업 + reverse PRIMARY index scan(filesort 없음) → 쿼리 자체는 이미 최적.
+- 풀 1M 조인 floor(COUNT 래핑, 전송 배제) = 7.17s. 지배 요인은 `users`(varchar(36) UUID PK) 랜덤 조회. 이 조인 비용이 못 내리는 바닥.
+- cursor streaming 기대치 ~9-10s(마진 빠듯) + 커넥션 점유 문제 잔존 → 비용 대비 무의미로 기각. sub-10s의 정답은 비동기 export job(요청/커넥션 점유 분리)이며 S3 미보유·서브 스코프·마감 고려해 확장경로로 보류.
+
+export 컬럼 동적화(그리드 미러):
+- 프론트가 그리드 표시 컬럼의 field 목록(순서=출력 순서)을 콤마 문자열로 전송(ASCII → Tomcat 안전; JSON 배열은 `[`/`]` 미인코딩으로 거부됨).
+- 백엔드 `Map<field, Column(헤더+값추출)>` registry가 라벨·값 변환(이메일 `@`앞, 날짜 `yyyy-MM-dd`)·허용목록을 단일 정의. 요청 순서 유지, 미등록 field skip, 미지정 시 registry 전체 폴백.
+- "동적"의 대상은 컬럼 선택·순서(프론트)이고, field→값 람다는 전송 불가라 백엔드 코드로 남는다(=화이트리스트). 하드코딩 default 리스트/`ColumnSpec` JSON DTO 제거로 정의처 3곳→1곳.
+
+예외/엣지케이스 감사:
+- `@Transactional(readOnly=true)` 전 구간 → 중간 실패해도 롤백할 쓰기 없음(데이터 오염 0), 34배치 keyset에 일관된 스냅샷 제공.
+- 연결 끊김/브라우저 종료 → 다음 write에서 IOException 전파 → tx 종료·커넥션 반환(끊긴 뒤 최대 1배치만 더 fetch).
+- 스트림 前 에러는 `AllExceptionHandler`가 JSON으로 반환 → 프론트 content-type 가드가 실패 처리.
+- 알려진 한계(희박/비치명): 스트림 도중 예외 시 커밋된 200에 잘린 CSV(조용한 잘림), SPA 이동 시 XHR 미취소(백그라운드 지속·커넥션 점유), 동시 다운로드 커넥션 점유 → 비동기 job 근거.
+
 #### 9. 후속 백로그
 
 상태: 보류.
@@ -360,7 +383,7 @@ WHERE user_cm_index = :userIndex
 - 지급/회수 lost update 제거: 원자적 UPDATE + 트랜잭션 경계
 - 멱등성 설계: Idempotency-Key + 요청 내용 검증값 + TTL
 - 조회 성능 개선: `%keyword%` 정책 유지, Deferred Join, QueryDSL 동적 count
-- 대용량 다운로드: CSV/ZIP 스트리밍, 키셋 export, batch 30,000, 필터 정합성
+- 대용량 다운로드: CSV/ZIP 스트리밍, 키셋 export, batch 30,000, 필터 정합성, 그리드 기준 컬럼 동적화(registry 단일 소스)
 
 전면에 두지 않을 항목:
 
