@@ -359,6 +359,17 @@ export 컬럼 동적화(그리드 미러):
 - 검색 API error rate 0
 - 조회 병목 원인이 문서화됨
 
+## 측정 환경 및 전제 (이력서 수치의 컨텍스트)
+
+아래 이력서 후보의 모든 성능 수치는 **로컬 재현 환경 기준**이다. 운영 트래픽/하드웨어가 아니다. 이력서·면접에서 수치를 말할 때 이 전제를 함께 밝힌다("로컬 1M 더미 데이터 재현 기준").
+
+- **인프라:** 로컬 Docker MySQL 8 단일 노드(`33006 -> 3306`), Spring Boot local profile 단일 인스턴스(port `19091`), 애플리케이션·DB 동일 머신. read replica/캐시/LB 없음.
+- **데이터:** 합성 시드. `users`/`user_tesseris`/`user_cm` 각 1,000,000, `user_cm_log` 100,000~1,000,000, 참조 테이블(role/bank/type 등) 소량. FK 무결성 확인 후 사용. 실제 운영 데이터 분포 아님.
+- **부하 도구/조건:** JMeter CLI(non-GUI). 동시성 재현은 소규모 스레드(예: thread 20, ramp-up 1s, loop 1) — "동시 요청에서 lost update가 재현/제거됨"을 보이는 목적이지 대규모 부하 벤치가 아님.
+- **성능 측정:** 검색은 JMeter avg/p95, 다운로드는 curl `time_total`/`time_starttransfer` + Actuator(heap, Hikari) + batch fetch/write 계측. 단일 요청·저동시성 기준.
+- **정합성 검증:** JMeter/curl 응답 수 = DB 로그 건수 = 잔액 반영 수 비교, export 행수 = 검색 `totalElements` 비교(라이브 curl).
+- **따라서 방어선:** 수치는 "이 로컬 재현에서 병목을 드러내고 개선 전후를 같은 조건으로 재측정한 결과"다. 프로덕션 스케일·처리량을 주장하지 않는다. 강점은 절대 성능이 아니라 **재현→개선→재측정 방법론과 정합성 검증**이다.
+
 ## Resume Output Target
 
 개선 완료 후 이력서 문장 후보:
