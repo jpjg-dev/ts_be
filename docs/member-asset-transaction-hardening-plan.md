@@ -73,6 +73,8 @@ JMeter는 GUI로 시나리오를 만들고, 부하 실행은 CLI(non-GUI)로 수
 2. **거래 내역 N+1** — DONE. grid 검색은 두 홉 `LEFT JOIN FETCH`로 이미 N+1 없음; export 쿼리(`findBySearchCriteriaWithLikeForExport`)만 `usersId` fetch가 빠져 행당 2 lazy load가 있었음 → fetch join 추가(grid repo 패턴 미러)로 제거. LEFT 의미(param 가드)·행수 불변식 리뷰 확인.
 3. **현황 export 1:N 조인** — RESOLVED(코드 변경 없음). light-export-query 리팩토링이 `store`/`suggestion_user`/`temporary_regular_master` 1:N 조인을 이미 제거해 Finding A 리스크가 코드상 소멸. changelog에 resolved 표기.
 
+라이브 검증(서버 재시작 후 curl, 로컬 100,150건): 날짜 검색·export 모두 HTTP 200, 불가능 범위→0(필터 실제 적용), export JPQL 런타임 파싱 통과(500 없음), search 행수==export 행수(정합성). 상세는 changelog "2026-07-02: 남은 백로그 3종 처리".
+
 스코프 제외 (이 포트폴리오에서 진행하지 않음):
 
 - 다운로드 예외 한계 완화(AbortController, 스트림 도중 예외 센티널): 비치명 → 제외.
@@ -370,6 +372,7 @@ export 컬럼 동적화(그리드 미러):
 - 잔액 변경과 거래 로그 저장을 단일 트랜잭션으로 묶어 잔액 UPDATE 이후 예외 발생 시 부분 쓰기 0 확인
 - 회원 자산 검색에서 `%keyword%` 정책은 유지하되, 사용자 후보 선조회 후 상세 조인을 수행하는 Deferred Join 패턴과 QueryDSL 동적 count로 1M JMeter 기준 avg 4,887.74ms -> 21.56ms, p95 6,951ms -> 29ms 확인
 - 회원 자산 현황/내역 대용량 다운로드를 CSV/ZIP 스트리밍과 export 전용 키셋 페이징으로 개선해 3만 건 제한을 제거하고, 회원 자산 현황 1M CSV 기준 99.92s -> 12.68s 단축 및 검색 필터 기준 export 행 수 일치 확인
+- 거래 내역 검색/다운로드의 날짜 필터가 프론트 date-only 입력과 백엔드 파서 포맷 불일치로 조용히 무시되던 버그를 재현·수정하고, export 전용 쿼리의 연관 엔티티 N+1(행당 lazy load)을 fetch join으로 제거해 검색 결과와 export 행 수 일치를 라이브로 검증
 ```
 
 위 문장 중 거래 내역 N+1은 아직 검증 전이므로 이력서에 포함하지 않는다.

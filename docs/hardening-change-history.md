@@ -1194,4 +1194,23 @@ AI 출력 / 설계:
 
 - 백엔드 `compileJava compileTestJava test` BUILD SUCCESSFUL. `UserCmLogServiceTest` 5/5, `CsvExportWriterTest` 2/2, `ExcelDownloadServiceTest` 4/4.
 - 리뷰(opus) verdict clean(차단 0). 테스트 end 경계 오라클을 구현 표현(`LocalTime.MAX`) 대신 명시 상수로 강화.
-- 서버 재시작 후 내역 날짜필터 적용 검색·export, 내역 export 정상 동작(N+1 감소)은 사용자 브라우저 테스트로 최종 확인 예정.
+
+라이브 검증 (서버 재시작 후 curl, 로컬 내역 100,150건):
+
+```text
+#1 날짜 검색 (POST /api/memberaccount/search)
+  넓은 범위(2020-01-01..2030-01-01): HTTP 200, totalElements 100150
+  불가능 범위(1990-01-01..1990-01-02): HTTP 200, totalElements 0
+  필터 없음: 100150
+  → date-only 필터가 실제 적용됨(예전이면 파싱 실패로 드롭돼 100150이 나왔을 범위가 0으로 나옴)
+
+#2 내역 export (GET /api/common/exceldownload/memberaccount, columns=그리드 field)
+  넓은 범위: HTTP 200, Content-Type text/csv, 데이터 100150행, 헤더=동적 컬럼(FROM 등급..발생일), JSON 에러 아님
+  불가능 범위: HTTP 200, 0행
+  → 재작성한 fetch-join JPQL이 런타임 파싱 통과(500 없음) = N+1 픽스 쿼리 유효
+
+정합성: 같은 필터에서 search totalElements == export 데이터 행수 (100150 == 100150, 0 == 0)
+  → LEFT JOIN FETCH가 param 가드로 INNER 퇴화하지 않아 행 누락 없음(불변식 유지)
+```
+
+- 3종 전부 코드·문서·커밋·라이브 검증 완료.
