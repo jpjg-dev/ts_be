@@ -31,6 +31,9 @@
    - `Idempotency-Key` + 요청 내용 fingerprint + 상태머신(PROCESSING/SUCCEEDED) + TTL 24h. 별도 멱등 테이블.
    - 결과: 같은 key 중복 요청은 1회만 반영, 같은 key + 다른 요청 내용은 `409 Conflict` 차단.
    - 근거: `docs/idempotency-design-review.md`, `docs/evidence/2026-06-30-idempotency-fingerprint-after/`.
+   - **면접 방어카드 (설계 이유, 이력서 문장엔 안 씀):**
+     - **key와 fingerprint는 역할이 다르다.** key=클라이언트가 발급하는 불투명 토큰(내용과 무관, "이 제출 시도"의 신원). fingerprint=서버가 요청 내용(금액·사유·회원목록 등)을 SHA-256 해시한 값("그 시도의 내용"). 키를 내용의 해시로 만들면 관리자가 **의도적으로 같은 내용을 또 보내는 정당한 케이스**(같은 금액을 같은 대상에게 재지급)까지 중복으로 막혀버려 안 됨. 의도적/비의도적 재요청은 내용이 아니라 "같은 클릭이냐"로만 구분 가능 — 그게 key의 역할.
+     - **유니크 제약은 key만 걸고, fingerprint는 절대 복합 유니크에 넣지 않는다.** `(admin, operationType, idempotencyKey)`가 유니크라 같은 key 재사용은 DB 레벨에서 무조건 감지되고, 그 다음 애플리케이션 코드가 fingerprint를 대조해 내용까지 같은지 판정한다. 만약 fingerprint를 유니크에 포함시키면(`key+fingerprint` 복합), 같은 key라도 내용을 1바이트만 바꾸면 조합이 달라져 유니크 위반이 발생하지 않고 **그냥 새 row로 정상 삽입**된다 — "같은 key 재사용" 감지 자체가 깨져서, 매크로로 같은 key에 내용만 바꿔가며 반복 전송하면 매번 새 지급이 통과하는 **멱등성 완전 무력화(우회 공격)**로 이어진다. 유니크 축에는 공격자가 재사용을 강제당하는 값(key)만 둬야 하고, 공격자가 매번 바꿀 수 있는 값(fingerprint)을 넣으면 그 축 자체가 회피 가능해진다.
 
 4. **잔액-거래 로그 트랜잭션 정합성**
    - 잔액 변경과 로그 저장을 단일 `@Transactional`로 묶어 중간 실패 시 부분 쓰기 방지.
