@@ -1,169 +1,183 @@
-# 🚀 Tesseris ERP System
+# TS_be
 
-## 📋 프로젝트 소개
+기존 팀 프로젝트 Tesseris ERP의 백엔드 코드 중 **회원 자산/거래 도메인**을 분석하고 안정화한 저장소입니다.
 
-**Tesseris ERP System**은 인사관리 및 전자결제 시스템(ERP)을 제공하는 비즈니스 플랫폼입니다. 이 시스템은 기업의 효율적인 인사 관리와 전자 결제 업무를 원활하게 처리할 수 있도록 돕습니다. 사용자는 각종 인사 정보 관리와 전자 결제를 통해 비즈니스 운영을 더욱 자동화하고 효율적으로 관리할 수 있습니다.
+이 저장소는 배포용이 아니라 **로컬 개발 및 포트폴리오 검토용**입니다.
+운영 credential, `.env`, 배포 설정은 포함하지 않습니다.
 
-## 🏗️ 프로젝트 구조
+## Summary
 
+- 회원 자산 지급/회수 정합성 개선
+- 지급/회수 멱등성 설계
+- 회원 자산 현황 조회 성능 개선
+- 대용량 CSV/ZIP 다운로드 개선
+
+성능 수치는 로컬 Docker MySQL 기준 100만 건 더미 데이터로 재현한 before/after 비교입니다.
+
+## Tech Stack
+
+- Java 17
+- Spring Boot 3.4.3
+- Spring Security, JWT
+- JPA, QueryDSL
+- MySQL 8
+- Gradle
+- JMeter, curl
+- Spring Boot Actuator
+
+## Project Structure
+
+```text
+src/main/java/com/jakdang/labs
+├── api/jihun/memberassetdetails   # 회원 자산 현황, 지급, 회수
+├── api/jihun/memberaccount        # 회원 거래 내역 조회
+├── api/jihun/common               # CSV/ZIP 다운로드
+├── api/jihun/charge               # 포인트 충전
+├── api/auth                       # 인증/JWT
+├── config                         # Spring 설정
+├── entity                         # JPA 엔티티
+└── security                       # 보안 필터/인증 처리
+
+docs
+├── resume-summary.md
+├── member-asset-transaction-hardening-plan.md
+├── hardening-change-history.md
+└── evidence
 ```
-tesseris/
-├── ERP-Tesseris-react-admin/     # 관리자용 React 애플리케이션
-├── ERD-tesseris-springboot/      # Spring Boot 백엔드 서버
-├── ERP-Tesseris-react/           # 사용자용 React 애플리케이션
-├── ERP-Tesseris-Chat-Backend     # 실시간 채팅 서버
-├── ERP-Tesseris-Alert-Backend    # 실시간 알람 서버
+
+## Main Work
+
+### 1. 지급/회수 Lost Update 개선
+
+기존 `find -> modify -> save` 방식은 동일 회원에게 동시 지급/회수 요청이 들어올 때 일부 변경분이 덮어써질 수 있었습니다.
+
+개선 후 잔액 변경을 DB 단일 `UPDATE`에서 직접 처리하도록 바꿨습니다.
+
+```sql
+UPDATE user_cm
+SET user_cm_deposit = COALESCE(user_cm_deposit, 0) + :amount
+WHERE user_cm_index = :userIndex
 ```
 
-## 🛠️ 사용된 기술
+검증 결과:
 
-### Front-End
+- 지급 동시 요청: 성공 응답 수 = 거래 로그 수 = 최종 잔액 반영 수
+- 회수 동시 요청: 요청 수만큼 withdrawal 정확 반영
+- Lost Update 0건 확인
 
-#### React 애플리케이션 (ERP-Tesseris-react-admin, tesseris-react)
-- **React 19.1.1**: 최신 React 버전으로 구축된 사용자 인터페이스
-- **Material-UI (MUI)**: 구글의 Material Design 기반 UI 컴포넌트 라이브러리
-  - `@mui/material`: 핵심 UI 컴포넌트
-  - `@mui/icons-material`: 아이콘 라이브러리
-  - `@mui/x-data-grid`: 데이터 그리드 컴포넌트
-  - `@mui/x-date-pickers`: 날짜 선택 컴포넌트
-  - `@mui/lab`: 실험적 컴포넌트들
-- **Emotion**: CSS-in-JS 스타일링 솔루션
-- **React Router DOM**: 클라이언트 사이드 라우팅
-- **Axios**: HTTP 클라이언트 라이브러리
-- **Zustand**: 상태 관리 라이브러리
-- **React Hot Toast**: 토스트 알림 컴포넌트
-- **Recharts**: 차트 및 데이터 시각화 라이브러리
-- **GoJS**: 다이어그램 및 조직도 라이브러리
-- **XLSX**: Excel 파일 처리 라이브러리
-- **Day.js**: 날짜 처리 라이브러리
-- **Date-fns**: 날짜 유틸리티 라이브러리
-- **Lucide React**: 아이콘 라이브러리
-- **Socket.io Client**: 실시간 통신 클라이언트
-- **SockJS Client**: WebSocket 폴백 클라이언트
-- **STOMP.js**: 메시징 프로토콜 클라이언트
+### 2. 지급/회수 멱등성 설계
 
-#### 스타일링 & CSS
-- **Tailwind CSS**: 유틸리티 퍼스트 CSS 프레임워크
-- **PostCSS**: CSS 후처리기
-- **Autoprefixer**: CSS 벤더 프리픽스 자동 추가
+더블클릭, 네트워크 재시도, 처리 중 재요청으로 동일 지급/회수 요청이 중복 반영될 수 있는 문제를 개선했습니다.
 
-#### 개발 도구
-- **ESLint**: JavaScript 코드 품질 관리
-- **React Scripts**: Create React App 스크립트
-- **Testing Library**: React 컴포넌트 테스팅
+적용 내용:
 
-### Back-End
+- `Idempotency-Key` 헤더 필수화
+- 요청 내용 검증값 저장
+- 별도 멱등성 테이블로 요청 선점
+- `PROCESSING`, `SUCCEEDED` 상태 관리
+- TTL 24시간 기준 재시도 범위 정리
 
-#### Spring Boot 서버 (ERD-tesseris-springboot)
-- **Spring Boot 3.4.3**: Java 기반의 웹 애플리케이션 프레임워크
-- **Java 17**: 최신 LTS Java 버전
-- **Spring Security**: 인증 및 권한 관리, 비밀번호 암호화
-- **Spring Data JPA**: 데이터 접근 계층
-- **Spring WebSocket**: 실시간 통신 지원
-- **Spring Cloud OpenFeign**: 마이크로서비스 간 통신
-- **Spring Boot Mail**: 이메일 발송 기능
-- **SpringDoc OpenAPI**: API 문서화 (Swagger)
-- **Websocket**: 실시간채팅 및 알림
+검증 결과:
 
-#### 데이터베이스 & ORM
-- **MySQL**: 관계형 데이터베이스 관리 시스템
-- **JPA**: Java Persistence API
+- 같은 key + 같은 요청: 1회만 반영
+- 같은 key + 다른 요청 내용: 충돌 응답
+- key 없는 요청: 잘못된 요청으로 차단
 
-#### 보안 & 인증
-- **JWT (JSON Web Token)**: 토큰 기반 인증
-- **Argon2**: 비밀번호 해싱 알고리즘
+### 3. 회원 자산 현황 조회 성능 개선
 
-#### 클라우드 & 외부 서비스
-- **AWS S3**: 파일 저장소
+100만 건 기준 검색에서 count/list 쿼리와 상세 조인이 함께 수행되어 응답이 지연되는 문제를 개선했습니다.
 
-#### 개발 도구
-- **Lombok**: Java 보일러플레이트 코드 제거
-- **Gradle**: 빌드 도구
+적용 내용:
 
-### 채팅 서버 (chat-server)
-- **CORS**: 크로스 오리진 리소스 공유
-- **Dotenv**: 환경 변수 관리
-- **Nodemon**: 개발 서버 자동 재시작
+- `%keyword%` 부분 검색 정책 유지
+- 사용자 후보 선조회 후 상세 조인
+- QueryDSL 동적 count로 불필요 조인 생략
 
-### 배포 & 인프라
-- **Docker**: 컨테이너화
-- **Kubernetes**: 컨테이너 오케스트레이션
-- **Nginx**: 웹 서버 및 리버스 프록시
-- **GitHub Actions**: CI/CD 파이프라인
+측정 결과:
 
-## 🔌 API
+| 지표 | Before | After |
+| --- | ---: | ---: |
+| avg | 4,887.74ms | 21.56ms |
+| p95 | 6,951ms | 29ms |
+| error rate | 0% | 0% |
 
-### 외부 API 서비스
+### 4. 대용량 CSV/ZIP 다운로드 개선
 
-#### 결제 시스템
-- **토스페이먼츠 (Toss Payments)**: 한국 대표 결제 시스템
-  - 결제 요청 생성 및 승인
-  - 결제 정보 조회
-  - 결제 이력 관리
+전체 데이터를 한 번에 적재하거나 화면 조회용 무거운 쿼리를 그대로 쓰던 다운로드 흐름을 개선했습니다.
 
-#### 지도 & 위치 서비스
-- **카카오 맵 API**: 한국 지도 서비스
-  - 주소 검색 및 지오코딩
-  - 위치 기반 서비스
-  - 지도 임베딩
+적용 내용:
 
-#### 주소 검색
-- **행정안전부 주소지 API**: 공공데이터 포털 주소 검색
-  - 정확한 주소 정보 제공
-  - 우편번호 검색
+- `StreamingResponseBody` 기반 CSV 스트리밍
+- export 전용 keyset 조회
+- batch size 30,000 기준 처리
+- 100만 행 초과 시 ZIP 내부 CSV 분할
+- 화면 검색 결과 수와 export 행 수 일치 검증
 
-#### 알림 & 메시징
-  - 실시간 알림 전송
-  - 사용자별 알림 관리
+측정 결과:
 
-#### 파일 관리
-- **AWS S3**: 클라우드 파일 저장소
-  - 파일 업로드/다운로드
-  - 이미지 리사이징
-  - Presigned URL 생성
+| 지표 | Before | After |
+| --- | ---: | ---: |
+| 100만 건 CSV 다운로드 | 99.92s | 12.68s |
+| first byte | 9.22s | 0.79s |
+| Hikari pending | - | 0 |
+| heap peak | - | 약 426MB |
 
-#### 이메일
-- **Spring Boot Mail**: 이메일 발송 서비스
-  - 인증 메일 발송
-  - 알림 메일 전송
+## Local Dev
 
-### 내부 API 서비스
+### 1. MySQL
 
-#### 사용자 관리
-- **인증 API**: 로그인, 회원가입, 비밀번호 찾기
-- **사용자 정보 API**: 프로필 관리, 권한 관리
-- **추천인 시스템**: 추천인 등록 및 보상 지급
+```powershell
+docker run --name tesseris-mysql `
+  -e MYSQL_ROOT_PASSWORD=a123456789 `
+  -e MYSQL_DATABASE=tesseris `
+  -e MYSQL_USER=tesseris `
+  -e MYSQL_PASSWORD=a123456789 `
+  -p 33006:3306 `
+  -d mysql:8.0
+```
 
-#### 결제 & 포인트
-- **포인트 충전 API**: CM 충전 시스템
-- **결제 처리 API**: 상점별 결제 처리
-- **쿠폰 관리 API**: 쿠폰 발급 및 사용
+### 2. Environment
 
-#### 상점 관리
-- **가맹점 신청 API**: 상점 등록 및 승인
-- **상점 정보 API**: 상점 상세 정보 관리
-- **이미지 관리 API**: 상점 이미지 업로드
+`.env`는 Git에 포함하지 않습니다.
 
-#### 게시물 & 커뮤니티
-- **게시물 API**: 글쓰기, 수정, 삭제, 조회
-- **댓글 API**: 댓글 작성 및 관리
-- **북마크 API**: 게시물 북마크 기능
+```env
+DB_URL=jdbc:mysql://localhost:33006/tesseris?serverTimezone=Asia/Seoul&characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true
+DB_USER=tesseris
+DB_PASSWORD=a123456789
+JWT_SECRET=local-test-secret-key-local-test-secret-key
+JASYPT_PASSWORD=local-jasypt-password
+TOSS_SECRET_KEY=
+TOSS_CLIENT_KEY=
+```
 
-#### 알림 시스템
-- **알림 API**: 실시간 알림 전송 및 관리
-- **알림 타입 API**: 알림 종류별 관리
-- **알림 히스토리 API**: 알림 이력 조회
+### 3. Run
 
-#### 채팅 시스템
-- **채팅방 API**: 채팅방 생성 및 관리
-- **메시지 API**: 실시간 메시지 전송
-- **초대 API**: 사용자 초대 기능
-- **읽음 처리 API**: 메시지 읽음 상태 관리
+```powershell
+.\gradlew.bat bootRun
+```
 
-#### 파일 서비스
-- **파일 업로드 API**: 다중 파일 업로드
-- **파일 다운로드 API**: 파일 다운로드
-- **이미지 처리 API**: 이미지 리사이징 및 최적화
+```text
+http://localhost:19091
+```
 
-## 포트폴리오
-https://www.tokkitokki.kr/7guyz
+### 4. Health / Metrics
+
+```text
+GET /actuator/health
+GET /actuator/metrics
+```
+
+## Test
+
+```powershell
+.\gradlew.bat test
+```
+
+Java 17 toolchain이 필요합니다.
+
+## Documents
+
+- `docs/resume-summary.md`
+- `docs/member-asset-transaction-hardening-plan.md`
+- `docs/hardening-change-history.md`
+- `docs/evidence/`
