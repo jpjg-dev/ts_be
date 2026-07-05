@@ -2,8 +2,8 @@
 
 기존 팀 프로젝트 Tesseris ERP의 백엔드 코드 중 **회원 자산/거래 도메인**을 분석하고 안정화한 저장소입니다.
 
-이 저장소는 배포용이 아니라 **로컬 개발 및 포트폴리오 검토용**입니다.
-운영 credential, `.env`, 배포 설정은 포함하지 않습니다.
+이 저장소는 **로컬 개발 및 포트폴리오 검토용**입니다.
+운영 credential과 `.env`는 포함하지 않습니다.
 
 ## Summary
 
@@ -119,8 +119,6 @@ WHERE user_cm_index = :userIndex
 | --- | ---: | ---: |
 | 100만 건 CSV 다운로드 | 99.92s | 12.68s |
 | first byte | 9.22s | 0.79s |
-| Hikari pending | - | 0 |
-| heap peak | - | 약 426MB |
 
 ## Local Dev
 
