@@ -120,58 +120,11 @@ WHERE user_cm_index = :userIndex
 | 100만 건 CSV 다운로드 | 99.92s | 12.68s |
 | first byte | 9.22s | 0.79s |
 
-## Local Dev
+## Security Note
 
-### 1. MySQL
-
-```powershell
-docker run --name tesseris-mysql `
-  -e MYSQL_ROOT_PASSWORD=a123456789 `
-  -e MYSQL_DATABASE=tesseris `
-  -e MYSQL_USER=tesseris `
-  -e MYSQL_PASSWORD=a123456789 `
-  -p 33006:3306 `
-  -d mysql:8.0
-```
-
-### 2. Environment
-
-`.env`는 Git에 포함하지 않습니다.
-
-```env
-DB_URL=jdbc:mysql://localhost:33006/tesseris?serverTimezone=Asia/Seoul&characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true
-DB_USER=tesseris
-DB_PASSWORD=a123456789
-JWT_SECRET=local-test-secret-key-local-test-secret-key
-JASYPT_PASSWORD=local-jasypt-password
-TOSS_SECRET_KEY=
-TOSS_CLIENT_KEY=
-```
-
-### 3. Run
-
-```powershell
-.\gradlew.bat bootRun
-```
-
-```text
-http://localhost:19091
-```
-
-### 4. Health / Metrics
-
-```text
-GET /actuator/health
-GET /actuator/metrics
-```
-
-## Test
-
-```powershell
-.\gradlew.bat test
-```
-
-Java 17 toolchain이 필요합니다.
+- `.env`와 운영 credential은 Git에 포함하지 않습니다.
+- `application.yml`은 환경변수 기반 설정만 사용합니다.
+- 외부 서비스 키와 로컬 DB 비밀번호 예시는 README에 노출하지 않습니다.
 
 ## Documents
 
