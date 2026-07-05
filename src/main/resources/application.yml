@@ -62,8 +62,8 @@ spring:
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
     url: ${DB_URL}
-    username: ${DB_USER:tesseris}
-    password: ${DB_PASSWORD:a123456789}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
 
     #JWT 임시 셋팅
   jwt:
@@ -76,7 +76,7 @@ spring:
         3600000  # 1시간 (기존 10시간에서 조정)
         # expired: 10000 # 정은 테스트용 10초
     secret:
-      code: ${JWT_SECRET:local-test-secret-key-local-test-secret-key}
+      code: ${JWT_SECRET}
 
   # Data JPA 설정
   jpa:
