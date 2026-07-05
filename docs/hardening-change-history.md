@@ -751,14 +751,15 @@ AI 출력:
 
 - `member-asset-transaction-hardening-plan.md`의 Current Status를 2026-07-02 기준으로 갱신.
 - 완료 항목을 지급/회수 lost update, 멱등성, 트랜잭션 롤백, 검색 병목, CSV/ZIP export로 재분류.
-- 남은 항목을 거래 내역 N+1 확인, 날짜 필터 파싱, 현황 export 1:N 조인 안정화, 부분매칭 검색 확장 경로로 분리.
+- 당시 남은 항목을 거래 내역 N+1 확인, 날짜 필터 파싱, 현황 export 1:N 조인 안정화, 부분매칭 검색 확장 경로로 분리.
 - `docs/evidence/README.md`에 현재 evidence 상태와 후속 evidence 후보를 추가.
 
 최종 판단:
 
 - 현재 이력서/포트폴리오 메인 주제는 `회원 자산/거래 기능 안정화 및 고도화`로 유지한다.
 - 검증 완료 항목은 이력서 후보에 포함 가능하다.
-- 거래 내역 N+1, 날짜 필터, 현황 export 1:N 조인 안정화는 아직 검증 전 또는 후속 백로그로 둔다.
+- 이 시점에는 거래 내역 N+1, 날짜 필터, 현황 export 1:N 조인 안정화를 검증 전 또는 후속 백로그로 두었다.
+- 이후 2026-07-02 "남은 백로그 3종 처리"에서 위 3종은 모두 처리/검증 완료했다.
 
 ### 2026-07-02: CSV export 1M 성능 재측정 및 UI 상태 분리
 
@@ -1214,3 +1215,50 @@ AI 출력 / 설계:
 ```
 
 - 3종 전부 코드·문서·커밋·라이브 검증 완료.
+
+## Final Trace Snapshot (2026-07-02)
+
+고도화 및 안정화 작업은 `재현 -> 원인 확인 -> 개선 -> 재측정 -> 문서화` 흐름으로 마감한다.
+
+| area | before / problem | improvement | verification / result |
+| --- | --- | --- | --- |
+| 지급 lost update | `find -> modify -> save` 구조로 동시 지급 시 일부 증가분 유실 | UUID 기준 처리 + 원자적 UPDATE + 로그 INSERT 정리 | JMeter/DB after에서 잔액 유실 0 |
+| 회수 lost update | 20건 성공/로그 20건인데 withdrawal 기대 -20000 -> 실제 -8000 | 회수도 원자적 UPDATE로 변경, 음수 허용 정책과 정합성 분리 | withdrawal -20000 정확히 반영, lost requests 0 |
+| 트랜잭션 정합성 | 잔액 변경 후 로그 실패 시 부분 쓰기 위험 | 잔액 UPDATE와 로그 INSERT를 같은 `@Transactional` 경계로 유지 | 강제 실패 hook 검증: deposit/log 모두 롤백, hook 제거 |
+| 멱등성 | 같은 논리 요청 재전송 시 중복 지급 가능 | `Idempotency-Key`, 별도 멱등 테이블, 요청 내용 검증값, TTL 24h | 같은 key 같은 요청은 1회 반영, 같은 key 다른 요청은 409 |
+| 회원 자산 검색 | 1M 기준 count/list 병목, 불필요 조인과 무거운 count | Deferred Join/Late Materialization + QueryDSL 동적 count, `%keyword%` 정책 유지 | avg 4,887.74ms -> 21.56ms, p95 6,951ms -> 29ms |
+| CSV/ZIP export | 기존 전체 다운로드 99.92s, timeout/대용량 위험, 3만건 제한 | `StreamingResponseBody`, keyset export, light query, batch 30,000, CSV/ZIP 분할 | 1M CSV 12.68s, first byte 0.79s, Hikari pending 0 |
+| export 컬럼 정합성 | 백엔드 하드코딩 컬럼과 그리드 표시 컬럼 drift 위험 | 프론트는 field 순서 전달, 백엔드는 registry로 라벨/값/화이트리스트 단일화 | 현황/내역 전체 다운로드 정상, 그리드 기준 컬럼 출력 |
+| 날짜 필터 | 프론트 date-only(`yyyy-MM-dd`)가 백엔드 strict parser에서 누락 | start/end parser 분리, date-only start=00:00:00/end=23:59:59.999999999 | 불가능 범위 검색/export 0행, 필터 실제 적용 확인 |
+| 거래 내역 export N+1 | export 쿼리에서 `usersId` 미fetch로 행당 최대 2 lazy load 위험 | export JPQL에 두 홉 `usersId` fetch join 추가 | export 100,150행 HTTP 200, search totalElements == export rows |
+| 현황 export 1:N 위험 | keyset export와 1:N 조인 곱셈 가능성 | light export query에서 `store`/`suggestion_user`/`temporary_regular_master` 제거 | 현재 조인은 `users`/`user_cm`/`user_role`만 남아 코드상 소멸 |
+
+최종 포지셔닝:
+
+```text
+기존 팀 프로젝트의 회원 자산/거래 기능을 분석해 지급/회수 정합성, 멱등성, 조회 병목, 대용량 다운로드를 재현-개선-검증한 안정화 및 고도화 경험
+```
+
+남은 확장 경로:
+
+- `%keyword%` 부분검색을 더 줄이려면 MySQL FULLTEXT ngram 또는 Elasticsearch 별도 설계.
+- 1M export의 사용자 즉시 반응을 목표로 하면 동기 스트리밍 추가 튜닝보다 비동기 export job + 저장소/S3 + 상태조회 구조.
+- 스트림 도중 예외 감지, SPA 이동 시 XHR 취소, 동시 다운로드 제한은 운영 확장 시 처리.
+
+### 2026-07-03: 진행도 최신화
+
+내 입력:
+
+- 고도화 및 안정화 작업 완료 후 현재 진행도를 최신화 요청.
+
+정리:
+
+- `docs/member-asset-transaction-hardening-plan.md`의 Current Status를 2026-07-03 기준으로 갱신.
+- `docs/evidence/README.md`의 Current Evidence Status를 2026-07-03 기준으로 갱신.
+- 신규 기능 변경이나 신규 측정은 없다.
+- 2026-07-02까지 완료된 구현/검증 결과를 현재 최종 상태로 유지한다.
+
+최종 판단:
+
+- Tesseris의 이력서/포트폴리오용 고도화 및 안정화 범위는 완료 상태다.
+- 남은 항목은 구현 대상이 아니라 확장 경로(FULLTEXT/ES, 비동기 export job, 운영형 다운로드 예외 처리)로 둔다.

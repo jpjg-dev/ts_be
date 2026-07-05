@@ -286,3 +286,5 @@ jasypt:
     
 toss:
   secret-key: ${TOSS_SECRET_KEY:}
+  client-key: ${TOSS_CLIENT_KEY:}
+  base-url: ${TOSS_BASE_URL:https://api.tosspayments.com}

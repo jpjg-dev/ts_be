@@ -8,8 +8,10 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import com.jakdang.labs.api.deokkyu.storeRegister.dto.PaymentCreateRequestDto;
 import com.jakdang.labs.api.deokkyu.storeRegister.dto.PaymentConfirmRequestDto;
@@ -21,11 +23,15 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 @Slf4j
 public class PaymentService {
-    
-    // 토스페이먼츠 설정 (하드코딩)
-    private final String TOSS_SECRET_KEY = "test_sk_Z61JOxRQVENyokBAqGmRrW0X9bAq";
-    private final String TOSS_CLIENT_KEY = "test_ck_KNbdOvk5rkmna9Q6ZzJ23n07xlzm";
-    private final String TOSS_BASE_URL = "https://api.tosspayments.com";
+
+    @Value("${toss.secret-key:}")
+    private String tossSecretKey;
+
+    @Value("${toss.client-key:}")
+    private String tossClientKey;
+
+    @Value("${toss.base-url:https://api.tosspayments.com}")
+    private String tossBaseUrl;
 
     /**
      * 결제 요청 생성
@@ -46,7 +52,7 @@ public class PaymentService {
             response.put("orderId", paymentData.getOrderId());
             response.put("amount", paymentData.getAmount());
             response.put("orderName", paymentData.getOrderName());
-            response.put("clientKey", TOSS_CLIENT_KEY); // 클라이언트 키 반환
+            response.put("clientKey", tossClientKey); // 클라이언트 키 반환
             
             log.info("결제 요청 생성 성공: {}", response);
             return response;
@@ -70,13 +76,15 @@ public class PaymentService {
         
         try {
             log.info("결제 승인 처리 - 데이터: {}", confirmData);
-            log.info("토스페이먼츠 시크릿 키: {}", TOSS_SECRET_KEY);
-            log.info("토스페이먼츠 클라이언트 키: {}", TOSS_CLIENT_KEY);
-            log.info("토스페이먼츠 API URL: {}", TOSS_BASE_URL + "/v1/payments/confirm");
+            log.info("토스페이먼츠 설정 확인 - baseUrl={}, clientKeyConfigured={}, secretKeyConfigured={}",
+                    tossBaseUrl, StringUtils.hasText(tossClientKey), StringUtils.hasText(tossSecretKey));
+
+            if (!StringUtils.hasText(tossSecretKey)) {
+                throw new IllegalStateException("Toss secret key is not configured");
+            }
             
             // Basic 인증 헤더 생성 (시크릿 키만 사용)
-            String authHeader = "Basic " + Base64.getEncoder().encodeToString((TOSS_SECRET_KEY + ":").getBytes());
-            log.info("인증 헤더: {}", authHeader);
+            String authHeader = "Basic " + Base64.getEncoder().encodeToString((tossSecretKey + ":").getBytes());
             
             // 요청 본문 생성
             String requestBody = String.format("{\"paymentKey\":\"%s\",\"orderId\":\"%s\",\"amount\":%s}",
@@ -87,7 +95,7 @@ public class PaymentService {
             
             // 토스페이먼츠 API 호출
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(TOSS_BASE_URL + "/v1/payments/confirm"))
+                    .uri(URI.create(tossBaseUrl + "/v1/payments/confirm"))
                     .header("Authorization", authHeader)
                     .header("Content-Type", "application/json")
                     .method("POST", HttpRequest.BodyPublishers.ofString(requestBody))
