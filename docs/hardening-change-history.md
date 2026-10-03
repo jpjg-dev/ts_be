@@ -1262,3 +1262,53 @@ AI 출력 / 설계:
 
 - Tesseris의 이력서/포트폴리오용 고도화 및 안정화 범위는 완료 상태다.
 - 남은 항목은 구현 대상이 아니라 확장 경로(FULLTEXT/ES, 비동기 export job, 운영형 다운로드 예외 처리)로 둔다.
+
+### 2026-10-04: 거래 내역 export 건수 조회 경로 분리
+
+내 입력:
+
+- export count 분리만 승인. 기존 검색 필터 정책, 지급/회수 및 멱등성은 변경하지 않는다.
+- count는 목록 조회/DTO 매핑 없이 실행하고 호출자의 요청 객체를 변경하지 않아야 한다.
+- 전용 `agent/export-count-query` 브랜치와 `be-export-count` worktree에서 구현/테스트/로컬 커밋만 수행한다. push/PR은 하지 않는다.
+
+AI 출력 / 변경:
+
+- `UserCmLogService`: 검색과 count가 기존 LIKE 정규화, 레거시 ID fallback, 날짜 시작/종료 경계를 같은 `normalizeSearchRequest`로 처리한다. `countForExport`에서 page/size 변경 및 목록 검색/DTO 매핑 호출을 제거했다.
+- `AjhUserCmLogSearchRepository`: 기존 COUNT JPQL/WHERE 생성과 파라미터 바인딩을 재사용하는 count 전용 경로를 추가했다. 기존 LEFT JOIN 및 COUNT DISTINCT 구조, 양수 숫자 필터 적용 정책은 유지했다.
+- `ExcelDownloadService`: count 요청 불변성 테스트 통과 후 `cloneFilter`를 제거했다. 동일 호출자 요청을 count에 전달하고 이후 배치 조회에도 원래 필터를 사용한다.
+- 집중 회귀 테스트: `UserCmLogExportCountTest`, `AjhUserCmLogSearchRepositoryTest` 추가 및 `ExcelDownloadServiceTest` 확장.
+
+문제/검증 지점:
+
+- 변경 전 count는 `searchUserCmLogs(size=1)`를 통해 목록/참조 조회 및 DTO 변환까지 수행했고 호출자의 page/size를 변경했다.
+- 변경 후 count는 repository의 COUNT 경로만 호출한다. 기존 레거시 ID fallback, 이메일 우선순위, 공백 처리, 날짜 경계, 역할/유형 인자 순서를 유지해야 한다.
+- 음수 필터의 검색/export 목록 계약 차이는 이번 변경에서 수정하지 않는다. export 목록 쿼리와 배치 크기, CSV 컬럼/형식도 변경하지 않는다.
+
+검증:
+
+- 기본 샌드박스 실행은 Gradle wrapper 캐시 lock 디렉터리 생성 제한으로 실패했다: `Could not create parent directory for lock file ...gradle-8.12.1-bin.zip.lck`. 동일 명령의 권한 상승 실행으로 캐시 접근을 해결했다.
+- 기본 Java 환경에서는 Java 17 toolchain 미탐지로 실패했다: `Cannot find a Java installation ... {languageVersion=17, ...}`. 해당 프로세스의 `JAVA_HOME=C:\jdk-17` 지정으로 해결했다. 저장소의 toolchain 설정은 변경하지 않았다.
+- 1차: `compileJava compileTestJava test`에서 날짜 파서/서비스 count/repository 테스트 14개 통과 후 방어적 복제를 제거했다.
+- 최종 실행 명령:
+
+```powershell
+$env:JAVA_HOME='C:\jdk-17'
+.\gradlew.bat compileJava compileTestJava test --tests com.jakdang.labs.api.jihun.memberaccount.service.UserCmLogServiceTest --tests com.jakdang.labs.api.jihun.memberaccount.service.UserCmLogExportCountTest --tests com.jakdang.labs.api.jihun.memberaccount.repository.AjhUserCmLogSearchRepositoryTest --tests com.jakdang.labs.api.jihun.common.service.ExcelDownloadServiceTest --tests com.jakdang.labs.api.jihun.common.util.CsvExportWriterTest
+```
+
+- `BUILD SUCCESSFUL`. 최종 24개 테스트, 실패/오류 0: 서비스 count 5, repository 4, 기존 날짜 파서 5, 다운로드 서비스 8, CSV writer 2.
+- 확인 범위: 성공/실패 시 요청 전체 필드 불변, count 경로에서 목록/참조 조회 미실행, 검색/count 정규화 인자 및 COUNT JPQL/바인딩 동등성, 기존 null/0/음수 필터 정책, CSV/ZIP 임계값, 동일 요청의 count 이후 배치 필터와 커서 전달.
+- repository/도메인 조회는 mock 기반 단위 테스트다. 실제 DB의 JPQL 실행 결과나 실행 계획은 이번 검증에서 확인하지 않았다.
+- 신규 1M 성능 측정, 라이브 DB/서버 검증은 하지 않았다. 목록 조회 제거는 코드 경로의 변경이며 실측 속도 개선 수치는 주장하지 않는다. 기존 1M 지표는 이번 변경의 효과를 측정한 값이 아니다.
+
+최종 판단 / 반영 상태:
+
+- 승인 범위인 count 책임 분리와 요청 비변경만 반영하고 관련 컴파일/집중 단위 테스트를 통과했다.
+- 지급/회수, 멱등성, 음수 잔액 정책, 회원별 트랜잭션, export 목록 쿼리 최적화는 변경하지 않았다.
+
+증거:
+
+- `src/test/java/com/jakdang/labs/api/jihun/memberaccount/service/UserCmLogExportCountTest.java`
+- `src/test/java/com/jakdang/labs/api/jihun/memberaccount/repository/AjhUserCmLogSearchRepositoryTest.java`
+- `src/test/java/com/jakdang/labs/api/jihun/common/service/ExcelDownloadServiceTest.java`
+- 전용 worktree의 `build/test-results/test/TEST-*.xml`, `build/reports/tests/test/index.html` (생성 결과, Git에 포함하지 않음).

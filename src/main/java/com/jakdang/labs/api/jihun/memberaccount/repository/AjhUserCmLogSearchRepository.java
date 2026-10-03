@@ -61,6 +61,35 @@ public class AjhUserCmLogSearchRepository {
         selectQuery.setFirstResult((int) pageable.getOffset());
         selectQuery.setMaxResults(pageable.getPageSize());
 
+        return new PageImpl<>(selectQuery.getResultList(), pageable, count(parts));
+    }
+
+    public long count(
+            String triggerUserEmail,
+            String partyUserEmail,
+            String partyUserName,
+            Long triggerRoleIndex,
+            Long partyRoleIndex,
+            Long valueTypeIndex,
+            LocalDateTime startDate,
+            LocalDateTime endDate,
+            Long paymentIndex,
+            Long transactionTypeIndex) {
+        return count(buildWhereClause(
+            triggerUserEmail,
+            partyUserEmail,
+            partyUserName,
+            triggerRoleIndex,
+            partyRoleIndex,
+            valueTypeIndex,
+            startDate,
+            endDate,
+            paymentIndex,
+            transactionTypeIndex
+        ));
+    }
+
+    private long count(QueryParts parts) {
         String countJpql = """
             SELECT COUNT(DISTINCT ucl.userCmLogIndex) FROM UserCmLog ucl
             LEFT JOIN ucl.userIndexEventTrigger etu
@@ -73,7 +102,7 @@ public class AjhUserCmLogSearchRepository {
         TypedQuery<Long> countQuery = entityManager.createQuery(countJpql, Long.class);
         bindParameters(countQuery, parts.parameters());
 
-        return new PageImpl<>(selectQuery.getResultList(), pageable, countQuery.getSingleResult());
+        return countQuery.getSingleResult();
     }
 
     private QueryParts buildWhereClause(

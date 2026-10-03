@@ -120,7 +120,7 @@ public class ExcelDownloadService {
     // ===== 내역 =====
 
     public boolean needsZipMemberAccount(UserCmLogSearchRequestDto filter) {
-        return userCmLogService.countForExport(cloneFilter(filter)) > MAX_ROWS_PER_FILE;
+        return userCmLogService.countForExport(filter) > MAX_ROWS_PER_FILE;
     }
 
     public void streamMemberAccount(UserCmLogSearchRequestDto f, List<String> columns, boolean zip, OutputStream out) throws IOException {
@@ -178,19 +178,4 @@ public class ExcelDownloadService {
         );
     }
 
-    // countForExport가 page/size를 변경하므로 원본 필터를 오염시키지 않도록 복제
-    private UserCmLogSearchRequestDto cloneFilter(UserCmLogSearchRequestDto s) {
-        return UserCmLogSearchRequestDto.builder()
-            .eventTriggerUserEmail(s.getEventTriggerUserEmail())
-            .eventPartyUserEmail(s.getEventPartyUserEmail())
-            .eventPartyUserName(s.getEventPartyUserName())
-            .userRoleIndex(s.getUserRoleIndex())
-            .userRoleIndex2(s.getUserRoleIndex2())
-            .userCmLogValueTypeIndex(s.getUserCmLogValueTypeIndex())
-            .userCmLogCreateTimeStart(s.getUserCmLogCreateTimeStart())
-            .userCmLogCreateTimeEnd(s.getUserCmLogCreateTimeEnd())
-            .userCmLogPaymentIndex(s.getUserCmLogPaymentIndex())
-            .userCmLogTransactionTypeIndex(s.getUserCmLogTransactionTypeIndex())
-            .build();
-    }
 }

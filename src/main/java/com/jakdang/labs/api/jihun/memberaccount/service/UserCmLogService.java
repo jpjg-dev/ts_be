@@ -367,39 +367,24 @@ public class UserCmLogService {
         
         Pageable pageable = PageRequest.of(page, size);
         
-        // LIKE 검색을 위한 파라미터 처리
-        String triggerUserEmail = processLikeParameter(searchRequest.getEventTriggerUserEmail());
-        String partyUserEmail = processLikeParameter(searchRequest.getEventPartyUserEmail());
-        String partyUserName = processLikeParameter(searchRequest.getEventPartyUserName());
-        
-        // 기존 ID 방식 검색도 지원 (하위 호환성)
-        if (triggerUserEmail == null && searchRequest.getUserIndexEventTrigger() != null) {
-            triggerUserEmail = processLikeParameter(searchRequest.getUserIndexEventTrigger());
-        }
-        
-        if (partyUserEmail == null && searchRequest.getUserIndexEventParty() != null) {
-            partyUserEmail = processLikeParameter(searchRequest.getUserIndexEventParty());
-        }
-        
-        // 날짜 파라미터를 LocalDateTime으로 변환
-        LocalDateTime startDateTime = parseStartDateTime(searchRequest.getUserCmLogCreateTimeStart());
-        LocalDateTime endDateTime = parseEndDateTime(searchRequest.getUserCmLogCreateTimeEnd());
+        SearchParameters parameters = normalizeSearchRequest(searchRequest);
         
         log.info("처리된 검색 파라미터 - triggerEmail: {}, partyEmail: {}, partyName: {}, startDate: {}, endDate: {}", 
-                triggerUserEmail, partyUserEmail, partyUserName, startDateTime, endDateTime);
+                parameters.triggerUserEmail(), parameters.partyUserEmail(), parameters.partyUserName(),
+                parameters.startDate(), parameters.endDate());
         
         // Repository에서 동적 검색 실행 (페이징 지원)
         Page<UserCmLog> userCmLogPage = userCmLogSearchRepository.search(
-            triggerUserEmail,
-            partyUserEmail,
-            partyUserName,
-            searchRequest.getUserRoleIndex(),
-            searchRequest.getUserRoleIndex2(),
-            searchRequest.getUserCmLogValueTypeIndex(),
-            startDateTime,
-            endDateTime,
-            searchRequest.getUserCmLogPaymentIndex(),
-            searchRequest.getUserCmLogTransactionTypeIndex(),
+            parameters.triggerUserEmail(),
+            parameters.partyUserEmail(),
+            parameters.partyUserName(),
+            parameters.triggerRoleIndex(),
+            parameters.partyRoleIndex(),
+            parameters.valueTypeIndex(),
+            parameters.startDate(),
+            parameters.endDate(),
+            parameters.paymentIndex(),
+            parameters.transactionTypeIndex(),
             pageable
         );
         
@@ -443,13 +428,57 @@ public class UserCmLogService {
         return rows.stream().map(this::convertToDto).collect(Collectors.toList());
     }
 
-    /** export 대상 총건수 (csv vs zip 결정용). 기존 검색(size=1)의 totalElements 재사용. */
+    /** export 대상 총건수 (csv vs zip 결정용). 목록 조회 없이 검색 조건만 재사용. */
     public long countForExport(UserCmLogSearchRequestDto req) {
-        req.setPage(0);
-        req.setSize(1);
-        Map<String, Object> r = searchUserCmLogs(req);
-        Object total = r.get("totalElements");
-        return total instanceof Number ? ((Number) total).longValue() : 0L;
+        SearchParameters parameters = normalizeSearchRequest(req);
+        return userCmLogSearchRepository.count(
+            parameters.triggerUserEmail(),
+            parameters.partyUserEmail(),
+            parameters.partyUserName(),
+            parameters.triggerRoleIndex(),
+            parameters.partyRoleIndex(),
+            parameters.valueTypeIndex(),
+            parameters.startDate(),
+            parameters.endDate(),
+            parameters.paymentIndex(),
+            parameters.transactionTypeIndex()
+        );
+    }
+
+    private SearchParameters normalizeSearchRequest(UserCmLogSearchRequestDto request) {
+        String triggerUserEmail = processLikeParameter(request.getEventTriggerUserEmail());
+        String partyUserEmail = processLikeParameter(request.getEventPartyUserEmail());
+        if (triggerUserEmail == null && request.getUserIndexEventTrigger() != null) {
+            triggerUserEmail = processLikeParameter(request.getUserIndexEventTrigger());
+        }
+        if (partyUserEmail == null && request.getUserIndexEventParty() != null) {
+            partyUserEmail = processLikeParameter(request.getUserIndexEventParty());
+        }
+        return new SearchParameters(
+            triggerUserEmail,
+            partyUserEmail,
+            processLikeParameter(request.getEventPartyUserName()),
+            request.getUserRoleIndex(),
+            request.getUserRoleIndex2(),
+            request.getUserCmLogValueTypeIndex(),
+            parseStartDateTime(request.getUserCmLogCreateTimeStart()),
+            parseEndDateTime(request.getUserCmLogCreateTimeEnd()),
+            request.getUserCmLogPaymentIndex(),
+            request.getUserCmLogTransactionTypeIndex()
+        );
+    }
+
+    private record SearchParameters(
+            String triggerUserEmail,
+            String partyUserEmail,
+            String partyUserName,
+            Long triggerRoleIndex,
+            Long partyRoleIndex,
+            Long valueTypeIndex,
+            LocalDateTime startDate,
+            LocalDateTime endDate,
+            Long paymentIndex,
+            Long transactionTypeIndex) {
     }
 
     /**

@@ -1,13 +1,23 @@
 package com.jakdang.labs.api.jihun.common.service;
 
 import com.jakdang.labs.api.jihun.common.util.CsvExportWriter.Column;
+import com.jakdang.labs.api.jihun.memberaccount.dto.UserCmLogResponseDto;
+import com.jakdang.labs.api.jihun.memberaccount.dto.UserCmLogSearchRequestDto;
+import com.jakdang.labs.api.jihun.memberaccount.service.UserCmLogService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
 
 /**
  * resolveColumns 화이트리스트 해석 로직 검증.
@@ -70,5 +80,55 @@ class ExcelDownloadServiceTest {
         assertEquals("2026-07-02", dateOnly.invoke(null, "2026-07-02T08:21:00"));
         assertEquals("2026-07-02", dateOnly.invoke(null, "2026-07-02 08:21:00"));
         assertEquals("", dateOnly.invoke(null, (Object) null));
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0, 1_000_000, 1_000_001})
+    void needsZipMemberAccount_passesOriginalRequestAndPreservesThreshold(long count) {
+        UserCmLogService accounts = mock(UserCmLogService.class);
+        ExcelDownloadService downloads = new ExcelDownloadService(null, accounts);
+        UserCmLogSearchRequestDto filter = UserCmLogSearchRequestDto.builder()
+            .userIndexEventTrigger("legacy-from").userIndexEventParty("legacy-to")
+            .page(7).size(89).build();
+        when(accounts.countForExport(any())).thenReturn(count);
+
+        assertEquals(count > 1_000_000, downloads.needsZipMemberAccount(filter));
+
+        verify(accounts).countForExport(same(filter));
+        verifyNoMoreInteractions(accounts);
+        assertEquals(7, filter.getPage());
+        assertEquals(89, filter.getSize());
+        assertEquals("legacy-from", filter.getUserIndexEventTrigger());
+        assertEquals("legacy-to", filter.getUserIndexEventParty());
+    }
+
+    @Test
+    void countThenStream_usesCallerFiltersForEveryBatch() throws IOException {
+        UserCmLogService accounts = mock(UserCmLogService.class);
+        ExcelDownloadService downloads = new ExcelDownloadService(null, accounts);
+        UserCmLogSearchRequestDto filter = UserCmLogSearchRequestDto.builder()
+            .eventTriggerUserEmail(" from ").eventPartyUserEmail(" to ").eventPartyUserName(" Target ")
+            .userRoleIndex(1L).userRoleIndex2(2L).userCmLogValueTypeIndex(3L)
+            .userCmLogCreateTimeStart("2026-07-01").userCmLogCreateTimeEnd("2026-07-02")
+            .userCmLogPaymentIndex(4L).userCmLogTransactionTypeIndex(5L)
+            .page(7).size(89).build();
+        when(accounts.countForExport(any())).thenReturn(1L);
+        when(accounts.findForExport(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), anyInt()))
+            .thenReturn(List.of(UserCmLogResponseDto.builder().userCmLogIndex(10L)
+                .eventTriggerUserEmail("alice@example.com").build()), List.of());
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        boolean zip = downloads.needsZipMemberAccount(filter);
+        downloads.streamMemberAccount(filter, List.of("fromId"), zip, out);
+
+        verify(accounts).countForExport(same(filter));
+        verify(accounts).findForExport(" from ", " to ", " Target ", 1L, 2L, 3L,
+            "2026-07-01", "2026-07-02", 4L, 5L, null, 30000);
+        verify(accounts).findForExport(" from ", " to ", " Target ", 1L, 2L, 3L,
+            "2026-07-01", "2026-07-02", 4L, 5L, 10L, 30000);
+        verifyNoMoreInteractions(accounts);
+        assertEquals(7, filter.getPage());
+        assertEquals(89, filter.getSize());
+        assertTrue(out.toString(StandardCharsets.UTF_8).contains("alice\r\n"));
     }
 }
