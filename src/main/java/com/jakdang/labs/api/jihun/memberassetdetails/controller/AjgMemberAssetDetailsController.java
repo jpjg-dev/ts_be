@@ -4,6 +4,7 @@ import com.jakdang.labs.api.jihun.memberassetdetails.dto.MemberAssetDetailsRespo
 import com.jakdang.labs.api.jihun.memberassetdetails.dto.MemberAssetDetailsSearchDto;
 import com.jakdang.labs.api.jihun.memberassetdetails.dto.MemberAssetTransactionRequest;
 import com.jakdang.labs.api.jihun.memberassetdetails.service.AjgMemberAssetDetailsService;
+import com.jakdang.labs.api.jihun.memberassetdetails.service.AjgMemberAssetDetailsService.Operation;
 import com.jakdang.labs.api.auth.dto.CustomUserDetails;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -89,141 +90,78 @@ public class AjgMemberAssetDetailsController {
     
     @PostMapping("/payment")
     public ResponseEntity<Map<String, Object>> processPayment(
-            @RequestBody MemberAssetTransactionRequest paymentRequest,
+            @RequestBody MemberAssetTransactionRequest request,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @AuthenticationPrincipal CustomUserDetails userDetails) {
-        try {
-            log.info("paymentRequest: {}", paymentRequest);
-            List<MemberAssetTransactionRequest.MemberTarget> members = paymentRequest.getMembers();
-            Integer amount = paymentRequest.getAmount();
-            String reason = paymentRequest.getReason();
-
-            if (amount == null) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "지급 금액(amount)이 필요합니다."));
-            }
-
-            if (amount <= 0) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "지급 금액(amount)은 0보다 커야 합니다."));
-            }
-
-            // 멱등키 필수: 키 없으면 멱등 보호 없이 중복 지급 가능 → 거부
-            if (idempotencyKey == null || idempotencyKey.trim().isEmpty()) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Idempotency-Key 헤더가 필요합니다."));
-            }
-
-            if (members == null || members.isEmpty()) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "처리할 회원 목록이 필요합니다."));
-            }
-
-            boolean hasInvalidUser = members.stream()
-                .anyMatch(member -> member.getUserId() == null || member.getUserId().trim().isEmpty());
-            if (hasInvalidUser) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "회원 UUID(userId)가 비어 있는 요청이 있습니다."));
-            }
-
-            if (userDetails == null || userDetails.getUserId() == null || userDetails.getUserId().trim().isEmpty()) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "로그인 사용자 정보를 확인할 수 없습니다."));
-            }
-            
-            AjgMemberAssetDetailsService.BulkPaymentResult result =
-                ajgMemberAssetDetailsService.processBulkPaymentWithFullTransaction(
-                    members,
-                    amount,
-                    reason,
-                    userDetails.getUserId(),
-                    idempotencyKey
-                );
-            
-            if (result.isOverallSuccess()) {
-                return ResponseEntity.ok(Map.of(
-                    "success", true,
-                    "message", result.getMessage(),
-                    "totalCount", result.getTotalCount(),
-                    "successCount", result.getSuccessCount(),
-                    "failureCount", result.getFailureCount(),
-                    "results", result.getResults()
-                ));
-            } else {
-                return ResponseEntity.badRequest().body(Map.of(
-                    "success", false,
-                    "message", result.getMessage(),
-                    "totalCount", result.getTotalCount(),
-                    "successCount", result.getSuccessCount(),
-                    "failureCount", result.getFailureCount(),
-                    "results", result.getResults()
-                ));
-            }
-        } catch (AjgMemberAssetDetailsService.IdempotencyConflictException e) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false, "message", e.getMessage()));
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "message", "처리 중 오류가 발생했습니다: " + e.getMessage()));
-        }
+        return processTransaction(Operation.PAYMENT, request, idempotencyKey, userDetails);
     }
-    
+
     @PostMapping("/collection")
     public ResponseEntity<Map<String, Object>> processCollection(
-            @RequestBody MemberAssetTransactionRequest collectionRequest,
+            @RequestBody MemberAssetTransactionRequest request,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @AuthenticationPrincipal CustomUserDetails userDetails) {
+        return processTransaction(Operation.COLLECTION, request, idempotencyKey, userDetails);
+    }
+
+    private ResponseEntity<Map<String, Object>> processTransaction(
+            Operation operation,
+            MemberAssetTransactionRequest request,
+            String idempotencyKey,
+            CustomUserDetails userDetails) {
+        String invalid = validate(operation, request, idempotencyKey, userDetails);
+        if (invalid != null) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", invalid));
+        }
         try {
-            log.info("collectionRequest: {}", collectionRequest);
-            List<MemberAssetTransactionRequest.MemberTarget> members = collectionRequest.getMembers();
-            Integer amount = collectionRequest.getAmount();
-            String reason = collectionRequest.getReason();
-
-            if (amount == null) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "회수 금액(amount)이 필요합니다."));
-            }
-
-            if (amount <= 0) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "회수 금액(amount)은 0보다 커야 합니다."));
-            }
-
-            // 멱등키 필수: 키 없으면 멱등 보호 없이 중복 회수 가능 → 거부
-            if (idempotencyKey == null || idempotencyKey.trim().isEmpty()) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Idempotency-Key 헤더가 필요합니다."));
-            }
-
-            if (members == null || members.isEmpty()) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "처리할 회원 목록이 필요합니다."));
-            }
-
-            boolean hasInvalidUser = members.stream()
-                .anyMatch(member -> member.getUserId() == null || member.getUserId().trim().isEmpty());
-            if (hasInvalidUser) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "회원 UUID(userId)가 비어 있는 요청이 있습니다."));
-            }
-
-            if (userDetails == null || userDetails.getUserId() == null || userDetails.getUserId().trim().isEmpty()) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "message", "로그인 사용자 정보를 확인할 수 없습니다."));
-            }
-
-            AjgMemberAssetDetailsService.BulkPaymentResult result =
-                ajgMemberAssetDetailsService.processBulkCollectionWithFullTransaction(members, amount, reason, userDetails.getUserId(), idempotencyKey);
-            
-            if (result.isOverallSuccess()) {
-                return ResponseEntity.ok(Map.of(
-                    "success", true,
-                    "message", result.getMessage(),
-                    "totalCount", result.getTotalCount(),
-                    "successCount", result.getSuccessCount(),
-                    "failureCount", result.getFailureCount(),
-                    "results", result.getResults()
-                ));
-            } else {
-                return ResponseEntity.badRequest().body(Map.of(
-                    "success", false,
-                    "message", result.getMessage(),
-                    "totalCount", result.getTotalCount(),
-                    "successCount", result.getSuccessCount(),
-                    "failureCount", result.getFailureCount(),
-                    "results", result.getResults()
-                ));
-            }
+            AjgMemberAssetDetailsService.BulkPaymentResult result = ajgMemberAssetDetailsService.processBulk(
+                operation, request.getMembers(), request.getAmount(), request.getReason(),
+                userDetails.getUserId(), idempotencyKey);
+            int total = result.results().size();
+            // 실패는 예외로 전파(전체 롤백)되므로 여기 도달한 결과는 전원 성공.
+            return ResponseEntity.ok(Map.of(
+                "success", true,
+                "message", result.message(),
+                "totalCount", total,
+                "successCount", total,
+                "failureCount", 0,
+                "results", result.results()
+            ));
         } catch (AjgMemberAssetDetailsService.IdempotencyConflictException e) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false, "message", e.getMessage()));
         } catch (Exception e) {
+            log.warn("TS {} 처리 실패(전체 롤백): {}", operation.word, e.getMessage(), e);
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", "처리 중 오류가 발생했습니다: " + e.getMessage()));
         }
     }
-} 
+
+    /** 요청 검증. 문제가 없으면 null, 있으면 400 메시지. */
+    private String validate(
+            Operation operation,
+            MemberAssetTransactionRequest request,
+            String idempotencyKey,
+            CustomUserDetails userDetails) {
+        Integer amount = request.getAmount();
+        List<MemberAssetTransactionRequest.MemberTarget> members = request.getMembers();
+        if (amount == null) {
+            return operation.word + " 금액(amount)이 필요합니다.";
+        }
+        if (amount <= 0) {
+            return operation.word + " 금액(amount)은 0보다 커야 합니다.";
+        }
+        // 멱등키 필수: 키 없으면 멱등 보호 없이 중복 반영 가능 → 거부
+        if (idempotencyKey == null || idempotencyKey.trim().isEmpty()) {
+            return "Idempotency-Key 헤더가 필요합니다.";
+        }
+        if (members == null || members.isEmpty()) {
+            return "처리할 회원 목록이 필요합니다.";
+        }
+        if (members.stream().anyMatch(m -> m.getUserId() == null || m.getUserId().trim().isEmpty())) {
+            return "회원 UUID(userId)가 비어 있는 요청이 있습니다.";
+        }
+        if (userDetails == null || userDetails.getUserId() == null || userDetails.getUserId().trim().isEmpty()) {
+            return "로그인 사용자 정보를 확인할 수 없습니다.";
+        }
+        return null;
+    }
+}

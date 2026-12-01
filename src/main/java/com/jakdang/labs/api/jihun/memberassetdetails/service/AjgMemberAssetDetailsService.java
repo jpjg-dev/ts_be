@@ -28,15 +28,12 @@ import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.ArrayList;
 import java.util.HexFormat;
-import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class AjgMemberAssetDetailsService {
 
-    private static final String OPERATION_PAYMENT = "PAYMENT";
-    private static final String OPERATION_COLLECTION = "COLLECTION";
     private static final String IDEMPOTENCY_PROCESSING = "PROCESSING";
     private static final String IDEMPOTENCY_SUCCEEDED = "SUCCEEDED";
     private static final Duration IDEMPOTENCY_TTL = Duration.ofHours(24);
@@ -189,241 +186,116 @@ public class AjgMemberAssetDetailsService {
             .collect(Collectors.toList());
     }
     
-    public PaymentResult processPayment(
-            String userId,
-            Integer amount,
-            String reason,
-            String adminUserId,
-            String idempotencyKey) {
-        try {
-            log.info("TS 지급 처리: {}, 금액: {}, 사유: {}", userId, amount, reason);
-
-            // 멱등키는 컨트롤러에서 필수 검증됨(없으면 400). 방어적 재확인.
-            if (idempotencyKey == null || idempotencyKey.trim().isEmpty()) {
-                throw new IllegalStateException("멱등키 누락: " + userId);
-            }
-            String normalizedKey = idempotencyKey.trim();
-            int insertedLogs = userCmLogRepository.insertPaymentLogWithIdempotencyKey(
-                adminUserId,
-                userId,
-                amount,
-                reason,
-                normalizedKey
-            );
-
-            if (insertedLogs == 0) {
-                int existingLogs = userCmLogRepository.countPaymentLogByIdempotencyKey(userId, normalizedKey);
-                if (existingLogs > 0) {
-                    log.info("이미 처리된 지급 요청 스킵: userId={}, idempotencyKey={}", userId, normalizedKey);
-                    return new PaymentResult(userId, true, "이미 처리된 요청");
-                }
-                throw new IllegalStateException("거래 내역 기록 실패: " + userId);
-            }
-
-            int updatedRows = userCmRepository.increaseCmDepositByUserId(userId, amount);
-            if (updatedRows != 1) {
-                throw new IllegalStateException("회원 CM 잔액 갱신 실패: " + userId);
-            }
-
-            return new PaymentResult(userId, true, "처리 완료");
-        } catch (Exception e) {
-            log.error("TS 지급 처리 중 오류: {}", e.getMessage(), e);
-            throw new RuntimeException("TS 지급 처리 중 오류: " + e.getMessage(), e);
-        }
-    }
-    
-    public boolean processCollection(String userId, Integer amount, String reason, String adminUserId, String idempotencyKey) {
-        try {
-            log.info("TS 회수 처리: {}, 금액: {}, 사유: {}", userId, amount, reason);
-
-            // 멱등키는 컨트롤러에서 필수 검증됨(없으면 400). 방어적 재확인.
-            // 로그 INSERT(UNIQUE) 먼저 → 중복이면 잔액 갱신 스킵 (지급과 동일 패턴)
-            if (idempotencyKey == null || idempotencyKey.trim().isEmpty()) {
-                throw new IllegalStateException("멱등키 누락: " + userId);
-            }
-            String normalizedKey = idempotencyKey.trim();
-            int insertedLogs = userCmLogRepository.insertCollectionLogWithIdempotencyKey(
-                adminUserId, userId, amount, reason, normalizedKey
-            );
-
-            if (insertedLogs == 0) {
-                int existingLogs = userCmLogRepository.countCollectionLogByIdempotencyKey(userId, normalizedKey);
-                if (existingLogs > 0) {
-                    log.info("이미 처리된 회수 요청 스킵: userId={}, idempotencyKey={}", userId, normalizedKey);
-                    return true;
-                }
-                throw new IllegalStateException("회수 거래 내역 기록 실패: " + userId);
-            }
-
-            int updatedRows = userCmRepository.decreaseCmWithdrawalByUserId(userId, amount);
-            if (updatedRows != 1) {
-                throw new IllegalStateException("회원 CM 회수 갱신 실패: " + userId);
-            }
-            return true;
-        } catch (Exception e) {
-            log.error("TS 회수 처리 중 오류: {}", e.getMessage());
-            throw new RuntimeException("TS 회수 처리 중 오류: " + e.getMessage(), e);
-        }
-    }
-    
     /**
-     * 전체 트랜잭션 방식의 다중 TS 지급 처리
-     * 모든 회원이 성공해야만 커밋, 하나라도 실패하면 전체 롤백
+     * 지급/회수 구분. name()은 멱등 테이블 operation_type·요청 지문에 그대로 쓰인다(기존 "PAYMENT"/"COLLECTION"과 동일).
+     * paymentIndex/transactionTypeIndex = user_cm_log 거래 구분값.
+     */
+    public enum Operation {
+        PAYMENT("지급", 1, 2),
+        COLLECTION("회수", 2, 3);
+
+        public final String word;
+        final int paymentIndex;
+        final int transactionTypeIndex;
+
+        Operation(String word, int paymentIndex, int transactionTypeIndex) {
+            this.word = word;
+            this.paymentIndex = paymentIndex;
+            this.transactionTypeIndex = transactionTypeIndex;
+        }
+
+        String label() {
+            return "TS " + word;
+        }
+    }
+
+    /**
+     * 다중 회원 TS 지급/회수. 한 트랜잭션: 하나라도 실패(예외)하면 멱등 선점 행까지 전체 롤백.
+     * 같은 멱등키 + 같은 요청이 이미 성공했으면 잔액을 건드리지 않고 "이미 처리된 요청"을 반환한다.
      */
     @Transactional
-    public BulkPaymentResult processBulkPaymentWithFullTransaction(
+    public BulkPaymentResult processBulk(
+            Operation operation,
             List<MemberAssetTransactionRequest.MemberTarget> members,
             Integer amount,
             String reason,
             String adminUserId,
             String idempotencyKey) {
-        String transactionId = UUID.randomUUID().toString();
-        List<PaymentResult> results = new ArrayList<>();
-        List<String> userIds = new ArrayList<>();
-        IdempotencyDecision idempotencyDecision = prepareIdempotency(
-            OPERATION_PAYMENT,
-            members,
-            amount,
-            reason,
-            adminUserId,
-            idempotencyKey
-        );
-
-        if (idempotencyDecision.isAlreadySucceeded()) {
-            return duplicateBulkResult(members, "이미 처리된 요청");
+        // 컨트롤러가 400으로 먼저 막는다. 서비스 단독 호출 대비 방어적 재확인.
+        String key = normalizeSearchKeyword(idempotencyKey);
+        if (key == null) {
+            throw new IllegalStateException("멱등키 누락");
         }
-        
-        log.info("=== 전체 트랜잭션 TS 지급 시작 ===");
-        log.info("트랜잭션 ID: {}", transactionId);
-        log.info("처리할 회원 수: {}", members.size());
-        log.info("지급 금액: {}", amount);
-        log.info("사유: {}", reason);
-        
-        try {
-            log.info("=== TS 지급 처리 시작 ===");
-            for (MemberAssetTransactionRequest.MemberTarget member : members) {
-                String userId = member.getUserId();
-                userIds.add(userId);
-                
-                log.info("회원 처리 시작: {}", userId);
-                
-                PaymentResult result = processPayment(userId, amount, reason, adminUserId, idempotencyKey);
-                
-                if (result.isSuccess()) {
-                    results.add(result);
-                    log.info("회원 처리 성공: {}", userId);
-                } else {
-                    String errorMsg = "회원 처리 실패: " + userId;
-                    log.error(errorMsg);
-                    throw new RuntimeException(errorMsg);
-                }
-            }
-            
-            log.info("=== 전체 트랜잭션 TS 지급 완료 ===");
-            BulkPaymentResult bulkResult = new BulkPaymentResult(true, "모든 TS 지급 처리 완료", results);
-            markIdempotencySucceeded(idempotencyDecision, bulkResult.getMessage());
-            return bulkResult;
-            
-        } catch (Exception e) {
-            if (e instanceof IdempotencyConflictException) {
-                throw e;
-            }
-            // 전체 롤백
-            log.error("=== 전체 트랜잭션 롤백 ===");
-            log.error("실패 원인: {}", e.getMessage());
-
-            throw new RuntimeException("TS 지급 처리 실패: " + e.getMessage(), e);
+        if (claimIdempotency(operation, members, amount, reason, adminUserId, key)) {
+            List<PaymentResult> replay = members.stream()
+                .map(member -> new PaymentResult(member.getUserId(), true, "이미 처리된 요청"))
+                .collect(Collectors.toList());
+            return new BulkPaymentResult("이미 처리된 요청", replay);
         }
+
+        log.info("{} 시작: admin={}, members={}, amount={}", operation.label(), adminUserId, members.size(), amount);
+        List<PaymentResult> results = new ArrayList<>(members.size());
+        for (MemberAssetTransactionRequest.MemberTarget member : members) {
+            results.add(applyOne(operation, member.getUserId(), amount, reason, adminUserId, key));
+        }
+
+        String message = "모든 " + operation.label() + " 처리 완료";
+        int marked = idempotencyRepository.updateStatus(
+            adminUserId, operation.name(), key, IDEMPOTENCY_SUCCEEDED, message, LocalDateTime.now());
+        if (marked != 1) {
+            // 선점 행이 사라졌으면 키가 PROCESSING으로 남아 재시도가 막힌다 → 잔액까지 전체 롤백
+            throw new IllegalStateException("멱등 기록 성공 표시 실패: " + key);
+        }
+        return new BulkPaymentResult(message, results);
     }
-    
+
     /**
-     * 전체 트랜잭션 방식의 다중 TS 회수 처리
-     * 모든 회원이 성공해야만 커밋, 하나라도 실패하면 전체 롤백
+     * 회원 1명 반영. 거래 로그 INSERT(UNIQUE: 구분+회원+키)를 먼저 해서,
+     * 같은 키로 이미 반영된 회원(요청 내 중복 회원, TTL 만료 후 재요청)이면 잔액 갱신을 건너뛴다.
+     * 잔액은 원자적 UPDATE(deposit + / withdrawal -)로 갱신해 lost update를 막는다.
      */
-    @Transactional
-    public BulkPaymentResult processBulkCollectionWithFullTransaction(
-            List<MemberAssetTransactionRequest.MemberTarget> members,
-            Integer amount,
-            String reason,
-            String adminUserId,
-            String idempotencyKey) {
-        String transactionId = UUID.randomUUID().toString();
-        List<PaymentResult> results = new ArrayList<>();
-        List<String> userIds = new ArrayList<>();
-        IdempotencyDecision idempotencyDecision = prepareIdempotency(
-            OPERATION_COLLECTION,
-            members,
-            amount,
-            reason,
-            adminUserId,
-            idempotencyKey
-        );
-
-        if (idempotencyDecision.isAlreadySucceeded()) {
-            return duplicateBulkResult(members, "이미 처리된 요청");
-        }
-        
-        log.info("=== 전체 트랜잭션 TS 회수 시작 ===");
-        log.info("트랜잭션 ID: {}", transactionId);
-        log.info("처리할 회원 수: {}", members.size());
-        log.info("회수 금액: {}", amount);
-        log.info("사유: {}", reason);
-        
-        try {
-            log.info("=== TS 회수 처리 시작 ===");
-            for (MemberAssetTransactionRequest.MemberTarget member : members) {
-                String userId = member.getUserId();
-                userIds.add(userId);
-
-                log.info("회원 처리 시작: {}", userId);
-
-                boolean result = processCollection(userId, amount, reason, adminUserId, idempotencyKey);
-                
-                if (result) {
-                    results.add(new PaymentResult(userId, true, "처리 완료"));
-                    log.info("회원 처리 성공: {}", userId);
-                } else {
-                    String errorMsg = "회원 처리 실패: " + userId;
-                    log.error(errorMsg);
-                    throw new RuntimeException(errorMsg);
-                }
+    private PaymentResult applyOne(
+            Operation operation, String userId, Integer amount, String reason, String adminUserId, String key) {
+        int insertedLogs = userCmLogRepository.insertLogWithIdempotencyKey(
+            operation.paymentIndex, operation.transactionTypeIndex, adminUserId, userId, amount, reason, key);
+        if (insertedLogs == 0) {
+            if (userCmLogRepository.countLogByIdempotencyKey(operation.paymentIndex, userId, key) > 0) {
+                log.info("이미 처리된 {} 스킵: userId={}", operation.label(), userId);
+                return new PaymentResult(userId, true, "이미 처리된 요청");
             }
-            
-            log.info("=== 전체 트랜잭션 TS 회수 완료 ===");
-            BulkPaymentResult bulkResult = new BulkPaymentResult(true, "모든 TS 회수 처리 완료", results);
-            markIdempotencySucceeded(idempotencyDecision, bulkResult.getMessage());
-            return bulkResult;
-            
-        } catch (Exception e) {
-            if (e instanceof IdempotencyConflictException) {
-                throw e;
-            }
-            // 전체 롤백
-            log.error("=== 전체 트랜잭션 롤백 ===");
-            log.error("실패 원인: {}", e.getMessage());
-
-            throw new RuntimeException("TS 회수 처리 실패: " + e.getMessage(), e);
+            // 키 중복이 아닌데 0건 = 관리자/대상 회원이 없음
+            throw new IllegalStateException(operation.label() + " 거래 내역 기록 실패: " + userId);
         }
+
+        int updatedRows = operation == Operation.PAYMENT
+            ? userCmRepository.increaseCmDepositByUserId(userId, amount)
+            : userCmRepository.decreaseCmWithdrawalByUserId(userId, amount);
+        if (updatedRows != 1) {
+            throw new IllegalStateException(operation.label() + " 잔액 갱신 실패: " + userId);
+        }
+        return new PaymentResult(userId, true, "처리 완료");
     }
 
-    private IdempotencyDecision prepareIdempotency(
-            String operationType,
+    /**
+     * 멱등키 선점. 반환값 true = 같은 요청이 이미 성공(재전송) → 처리 생략.
+     * 신규 키면 PROCESSING 행을 INSERT IGNORE로 선점하고 false.
+     * 같은 키에 다른 요청 내용이거나 아직 처리 중이면 IdempotencyConflictException(409).
+     */
+    private boolean claimIdempotency(
+            Operation operation,
             List<MemberAssetTransactionRequest.MemberTarget> members,
             Integer amount,
             String reason,
             String adminUserId,
-            String idempotencyKey) {
-        String normalizedKey = normalizeSearchKeyword(idempotencyKey);
-        if (normalizedKey == null) {
-            return IdempotencyDecision.notUsed();
-        }
-
+            String key) {
+        String operationType = operation.name();
         String fingerprint = createRequestFingerprint(operationType, members, amount, reason, adminUserId);
         LocalDateTime now = LocalDateTime.now();
         AssetTransactionIdempotency existing = idempotencyRepository
-            .findByAdminUserIdAndOperationTypeAndIdempotencyKey(adminUserId, operationType, normalizedKey)
+            .findByAdminUserIdAndOperationTypeAndIdempotencyKey(adminUserId, operationType, key)
             .orElse(null);
 
+        // TTL(24h) 지난 기록은 삭제 후 새 요청으로 처리
         if (existing != null && existing.getExpiresAt() != null && existing.getExpiresAt().isBefore(now)) {
             idempotencyRepository.delete(existing);
             idempotencyRepository.flush();
@@ -432,54 +304,25 @@ public class AjgMemberAssetDetailsService {
 
         if (existing == null) {
             int inserted = idempotencyRepository.insertIgnore(
-                normalizedKey,
-                operationType,
-                adminUserId,
-                fingerprint,
-                IDEMPOTENCY_PROCESSING,
-                now,
-                now,
-                now.plus(IDEMPOTENCY_TTL)
-            );
+                key, operationType, adminUserId, fingerprint, IDEMPOTENCY_PROCESSING,
+                now, now, now.plus(IDEMPOTENCY_TTL));
             if (inserted == 1) {
-                AssetTransactionIdempotency created = idempotencyRepository
-                    .findByAdminUserIdAndOperationTypeAndIdempotencyKey(adminUserId, operationType, normalizedKey)
-                    .orElseThrow(() -> new IllegalStateException("멱등 요청 기록 조회 실패"));
-                return IdempotencyDecision.created(created);
+                return false;
             }
+            // 동시에 같은 키가 먼저 선점함
             existing = idempotencyRepository
-                .findByAdminUserIdAndOperationTypeAndIdempotencyKey(adminUserId, operationType, normalizedKey)
+                .findByAdminUserIdAndOperationTypeAndIdempotencyKey(adminUserId, operationType, key)
                 .orElseThrow(() -> new IdempotencyConflictException("동일한 Idempotency-Key 요청이 아직 처리 중입니다."));
         }
 
         if (!fingerprint.equals(existing.getRequestFingerprint())) {
             throw new IdempotencyConflictException("동일한 Idempotency-Key로 다른 요청 내용을 처리할 수 없습니다.");
         }
-
         if (IDEMPOTENCY_SUCCEEDED.equals(existing.getStatus())) {
-            log.info("이미 성공한 멱등 요청 스킵: operationType={}, idempotencyKey={}", operationType, normalizedKey);
-            return IdempotencyDecision.alreadySucceeded(existing);
+            log.info("이미 성공한 멱등 요청 스킵: operationType={}, idempotencyKey={}", operationType, key);
+            return true;
         }
-
         throw new IdempotencyConflictException("동일한 Idempotency-Key 요청이 아직 처리 중입니다.");
-    }
-
-    private void markIdempotencySucceeded(IdempotencyDecision decision, String responseMessage) {
-        if (decision.getRecord() == null || decision.isAlreadySucceeded()) {
-            return;
-        }
-        AssetTransactionIdempotency record = decision.getRecord();
-        record.setStatus(IDEMPOTENCY_SUCCEEDED);
-        record.setResponseMessage(responseMessage);
-        record.setUpdatedAt(LocalDateTime.now());
-        idempotencyRepository.save(record);
-    }
-
-    private BulkPaymentResult duplicateBulkResult(List<MemberAssetTransactionRequest.MemberTarget> members, String message) {
-        List<PaymentResult> results = members.stream()
-            .map(member -> new PaymentResult(member.getUserId(), true, message))
-            .collect(Collectors.toList());
-        return new BulkPaymentResult(true, message, results);
     }
 
     private String createRequestFingerprint(
@@ -508,89 +351,16 @@ public class AjgMemberAssetDetailsService {
             throw new IllegalStateException("SHA-256 fingerprint 생성 실패", e);
         }
     }
-    
-    /**
-     * 개별 회원 처리 결과
-     */
-    public static class PaymentResult {
-        private String userId;
-        private boolean success;
-        private String message;
-        
-        public PaymentResult(String userId, boolean success, String message) {
-            this.userId = userId;
-            this.success = success;
-            this.message = message;
-        }
-        
-        // Getters
-        public String getUserId() { return userId; }
-        public boolean isSuccess() { return success; }
-        public String getMessage() { return message; }
-    }
-    
-    /**
-     * 전체 다중 처리 결과
-     */
-    public static class BulkPaymentResult {
-        private boolean overallSuccess;
-        private String message;
-        private List<PaymentResult> results;
-        private int totalCount;
-        private int successCount;
-        private int failureCount;
-        
-        public BulkPaymentResult(boolean overallSuccess, String message, List<PaymentResult> results) {
-            this.overallSuccess = overallSuccess;
-            this.message = message;
-            this.results = results;
-            this.totalCount = results.size();
-            this.successCount = (int) results.stream().filter(r -> r.isSuccess()).count();
-            this.failureCount = totalCount - successCount;
-        }
-        
-        // Getters
-        public boolean isOverallSuccess() { return overallSuccess; }
-        public String getMessage() { return message; }
-        public List<PaymentResult> getResults() { return results; }
-        public int getTotalCount() { return totalCount; }
-        public int getSuccessCount() { return successCount; }
-        public int getFailureCount() { return failureCount; }
-    }
 
-    private static class IdempotencyDecision {
-        private final AssetTransactionIdempotency record;
-        private final boolean alreadySucceeded;
+    /** 개별 회원 처리 결과 (JSON: userId, success, message) */
+    public record PaymentResult(String userId, boolean success, String message) {}
 
-        private IdempotencyDecision(AssetTransactionIdempotency record, boolean alreadySucceeded) {
-            this.record = record;
-            this.alreadySucceeded = alreadySucceeded;
-        }
-
-        static IdempotencyDecision notUsed() {
-            return new IdempotencyDecision(null, false);
-        }
-
-        static IdempotencyDecision created(AssetTransactionIdempotency record) {
-            return new IdempotencyDecision(record, false);
-        }
-
-        static IdempotencyDecision alreadySucceeded(AssetTransactionIdempotency record) {
-            return new IdempotencyDecision(record, true);
-        }
-
-        AssetTransactionIdempotency getRecord() {
-            return record;
-        }
-
-        boolean isAlreadySucceeded() {
-            return alreadySucceeded;
-        }
-    }
+    /** 다중 처리 결과. 실패는 예외로 전파되므로 여기 담긴 결과는 모두 성공이다. */
+    public record BulkPaymentResult(String message, List<PaymentResult> results) {}
 
     public static class IdempotencyConflictException extends RuntimeException {
         public IdempotencyConflictException(String message) {
             super(message);
         }
     }
-} 
+}

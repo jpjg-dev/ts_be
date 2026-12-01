@@ -6,10 +6,14 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
- 
+
 @Repository
 public interface AjgUserCmLogRepository extends JpaRepository<UserCmLog, Integer> {
 
+    /**
+     * 지급/회수 거래 로그 기록. UNIQUE(payment_index, event_party, idempotency_key) 중복이면 0건(INSERT IGNORE).
+     * paymentIndex: 1=지급, 2=회수 / transactionTypeIndex: 2=본사지급, 3=본사회수
+     */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(value = """
         INSERT IGNORE INTO user_cm_log (
@@ -24,56 +28,8 @@ public interface AjgUserCmLogRepository extends JpaRepository<UserCmLog, Integer
             user_cm_log_create_time
         )
         SELECT
-            1,
-            2,
-            2,
-            admin_ut.user_index,
-            target_ut.user_index,
-            :amount,
-            :reason,
-            :idempotencyKey,
-            NOW()
-        FROM user_tesseris admin_ut
-        JOIN user_tesseris target_ut ON target_ut.users_id = :targetUserId
-        WHERE admin_ut.users_id = :adminUserId
-        """, nativeQuery = true)
-    int insertPaymentLogWithIdempotencyKey(
-        @Param("adminUserId") String adminUserId,
-        @Param("targetUserId") String targetUserId,
-        @Param("amount") Integer amount,
-        @Param("reason") String reason,
-        @Param("idempotencyKey") String idempotencyKey
-    );
-
-    @Query(value = """
-        SELECT COUNT(*)
-        FROM user_cm_log log
-        JOIN user_tesseris target_ut ON log.user_index_event_party = target_ut.user_index
-        WHERE log.user_cm_log_payment_index = 1
-          AND target_ut.users_id = :targetUserId
-          AND log.payment_idempotency_key = :idempotencyKey
-        """, nativeQuery = true)
-    int countPaymentLogByIdempotencyKey(
-        @Param("targetUserId") String targetUserId,
-        @Param("idempotencyKey") String idempotencyKey
-    );
-
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query(value = """
-        INSERT IGNORE INTO user_cm_log (
-            user_cm_log_payment_index,
-            user_cm_log_transaction_type_index,
-            user_cm_log_value_type_index,
-            user_index_event_trigger,
-            user_index_event_party,
-            user_cm_log_value,
-            user_cm_log_reason,
-            payment_idempotency_key,
-            user_cm_log_create_time
-        )
-        SELECT
-            2,
-            3,
+            :paymentIndex,
+            :transactionTypeIndex,
             2,
             admin_ut.user_index,
             target_ut.user_index,
@@ -85,7 +41,9 @@ public interface AjgUserCmLogRepository extends JpaRepository<UserCmLog, Integer
         JOIN user_tesseris target_ut ON target_ut.users_id = :targetUserId
         WHERE admin_ut.users_id = :adminUserId
         """, nativeQuery = true)
-    int insertCollectionLogWithIdempotencyKey(
+    int insertLogWithIdempotencyKey(
+        @Param("paymentIndex") int paymentIndex,
+        @Param("transactionTypeIndex") int transactionTypeIndex,
         @Param("adminUserId") String adminUserId,
         @Param("targetUserId") String targetUserId,
         @Param("amount") Integer amount,
@@ -97,11 +55,12 @@ public interface AjgUserCmLogRepository extends JpaRepository<UserCmLog, Integer
         SELECT COUNT(*)
         FROM user_cm_log log
         JOIN user_tesseris target_ut ON log.user_index_event_party = target_ut.user_index
-        WHERE log.user_cm_log_payment_index = 2
+        WHERE log.user_cm_log_payment_index = :paymentIndex
           AND target_ut.users_id = :targetUserId
           AND log.payment_idempotency_key = :idempotencyKey
         """, nativeQuery = true)
-    int countCollectionLogByIdempotencyKey(
+    int countLogByIdempotencyKey(
+        @Param("paymentIndex") int paymentIndex,
         @Param("targetUserId") String targetUserId,
         @Param("idempotencyKey") String idempotencyKey
     );

@@ -52,4 +52,22 @@ public interface AssetTransactionIdempotencyRepository extends JpaRepository<Ass
         @Param("updatedAt") LocalDateTime updatedAt,
         @Param("expiresAt") LocalDateTime expiresAt
     );
+
+    /** 선점 행 상태 갱신(PROCESSING → SUCCEEDED). 엔티티 재조회 + merge 없이 UNIQUE 키로 1회 UPDATE. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = """
+        UPDATE asset_transaction_idempotency
+        SET status = :status, response_message = :responseMessage, updated_at = :updatedAt
+        WHERE admin_user_id = :adminUserId
+          AND operation_type = :operationType
+          AND idempotency_key = :idempotencyKey
+        """, nativeQuery = true)
+    int updateStatus(
+        @Param("adminUserId") String adminUserId,
+        @Param("operationType") String operationType,
+        @Param("idempotencyKey") String idempotencyKey,
+        @Param("status") String status,
+        @Param("responseMessage") String responseMessage,
+        @Param("updatedAt") LocalDateTime updatedAt
+    );
 }
