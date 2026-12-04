@@ -4,8 +4,6 @@
 
 ## Evidence Principle
 
-기록을 남기는 시점과 품질 기준은 `docs/hardening-record-policy.md`를 따른다.
-
 캡처는 보조 증거다. 원본 산출물이 메인이다.
 
 우선순위:
@@ -21,8 +19,6 @@
 
 ```text
 docs/
-  member-asset-transaction-hardening-plan.md
-  hardening-change-history.md
   evidence-guide.md
   evidence/
     2026-06-25-seed-data/
@@ -155,7 +151,7 @@ system.cpu.usage
 
 ## AI Usage Evidence
 
-AI 사용은 다음 형식으로 `hardening-change-history.md`에 남긴다.
+AI 사용은 다음 형식으로 기록한다.
 
 ```text
 날짜:

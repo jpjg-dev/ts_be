@@ -29,8 +29,8 @@
 | payment idempotency fingerprint (같은 key 다른 요청 차단) | `2026-06-30-idempotency-fingerprint-after` | DONE — 개선 확인 (같은 key로 amount 1000 성공 후 amount 5000 재사용 시 HTTP 409, deposit 101000, log 1건, request_fingerprint 64, TTL active) |
 | partial write / rollback | `2026-06-29-partial-write-rollback` | DONE — 잔액 UPDATE 후 강제 실패 시 deposit/log 모두 롤백 확인, 검증용 hook 제거 |
 | excel/csv large export | `csv-export-1m-metrics-summary.md`, `2026-07-02-csv-export-1m-batch30000-after` | DONE — CSV/ZIP 스트리밍, 키셋 export, 필터 정합성, 1M 전체 다운로드, export 쿼리 경량화, batch 30,000 채택 |
-| date-only filter parsing | `hardening-change-history.md#2026-07-02-남은-백로그-3종-처리-날짜필터--내역-n1--현황-export-1n` | DONE — grid/search와 export 모두 date-only 범위 적용. 불가능 범위 0행 |
-| memberaccount export N+1 | `hardening-change-history.md#2026-07-02-남은-백로그-3종-처리-날짜필터--내역-n1--현황-export-1n` | DONE — export JPQL 런타임 파싱 통과, search totalElements == export rows |
+| date-only filter parsing | 2026-07-02 수정 커밋 | DONE — grid/search와 export 모두 date-only 범위 적용. 불가능 범위 0행 |
+| memberaccount export N+1 | 2026-07-02 수정 커밋 | DONE — export JPQL 런타임 파싱 통과, search totalElements == export rows |
 
 ## Optimization Exploration Records
 
