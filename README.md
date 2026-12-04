@@ -39,9 +39,8 @@ src/main/java/com/jakdang/labs
 └── security                       # 보안 필터/인증 처리
 
 docs
-├── resume-summary.md
-├── member-asset-transaction-hardening-plan.md
-├── hardening-change-history.md
+├── idempotency-design-review.md
+├── evidence-guide.md
 └── evidence
 ```
 
@@ -128,7 +127,6 @@ WHERE user_cm_index = :userIndex
 
 ## Documents
 
-- `docs/resume-summary.md`
-- `docs/member-asset-transaction-hardening-plan.md`
-- `docs/hardening-change-history.md`
+- `docs/idempotency-design-review.md`
+- `docs/evidence-guide.md`
 - `docs/evidence/`
